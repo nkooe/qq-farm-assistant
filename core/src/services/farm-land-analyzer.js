@@ -6,6 +6,13 @@ const { buildLandUpgradeDetail } = require('./land-upgrade-detail');
 
 const GOLDEN_BUG_ITEM_ID = 301101;
 const GOLDEN_BUG_SOCIAL_TYPE = 2;
+function isExplicitMaturePhase(info) {
+  const phase = toNum(info?.phase);
+  return phase !== PlantPhase.DEAD && (phase === PlantPhase.MATURE || phase === 19 || toNum(info?.phase_id) === 19);
+}
+function normalizedPhase(info) {
+  return isExplicitMaturePhase(info) && info.phase !== PlantPhase.MATURE ? { ...info, phase: PlantPhase.MATURE } : info;
+}
 
 function hasGoldenBug(plant) {
   return !!(plant && Array.isArray(plant.social_items) && plant.social_items.some(item => (
@@ -46,14 +53,14 @@ function getCurrentPhase(phases, debug, label) {
       if (debug) {
         console.warn(`    ${label}   → 当前阶段: ${PHASE_NAMES[phases[i].phase] || phases[i].phase}`);
       }
-      return phases[i];
+      return normalizedPhase(phases[i]);
     }
   }
   // 所有阶段都在未来，使用第一个
   if (debug) {
     console.warn(`    ${label}   → 所有阶段都在未来，使用第一个: ${PHASE_NAMES[phases[0].phase] || phases[0].phase}`);
   }
-  return phases[0];
+  return normalizedPhase(phases[0]);
 }
 
 // ─── 土地映射 ───
@@ -488,6 +495,7 @@ async function getLandsDetail() {
 }
 
 module.exports = {
+  isExplicitMaturePhase,
   getCurrentPhase,
   buildLandMap,
   getDisplayLandContext,

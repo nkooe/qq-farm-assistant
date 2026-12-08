@@ -887,6 +887,17 @@ function createWorkerManager(deps) {
                 else pending.resolve(result);
                 wrk.requests.delete(id);
             }
+        } else if (msg.type === 'ranch_friend_blacklist_add') {
+            const gid = msg.gid;
+            if (wrk.stopping || !Number.isSafeInteger(gid) || gid <= 0) return;
+            const store = require('../models/store');
+            store.addRanchFriendToBlacklist(accountId, gid);
+            if (workers[accountId] === wrk && wrk.process) {
+                wrk.process.send({ type: 'config_sync', config: buildConfigSnapshotForAccount(accountId) });
+            }
+            log('牧场', `已屏蔽不可访问好友 ${gid}`, {
+                module: 'ranch', event: 'ranch_friend_blacklist', accountId: String(accountId), friendGid: gid,
+            });
         } else if (msg.type === 'friend_blacklist_add') {
             // 好友黑名单添加
             const gid = Number(msg.gid) || 0;

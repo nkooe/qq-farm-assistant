@@ -14,6 +14,7 @@ const { autoPlantEmptyLands, getRemainingPlantDelayMs } = require('./planting-se
 const { startFertilizerBuyCheckTimer, stopFertilizerBuyCheckTimer, refreshFertilizerBuyCheckTimer } = require('./farm-scheduler');
 const { startMysteryAutoBuyTimer, stopMysteryAutoBuyTimer } = require('./mystery-scheduler');
 const { farmOperationGuard } = require('./farm-operation-guard');
+const { createMaturityPlanner } = require('./farm-maturity');
 
 // ─── 状态标记 ───
 
@@ -23,7 +24,10 @@ let farmLoopRunning = false;
 let farmGeneration = 0;
 let plantPacing = { lastPlantAt: null, defer: true };
 let externalSchedulerMode = false;
-let lastPushTime = 0;
+let pushCheckAt = Infinity;
+let wakeQueued = false;
+const maturity = createMaturityPlanner({ isProtected: plantId => getAutomation().farm_harvest_tiangong === false
+  && Number(getItemById(getPlantById(plantId)?.seed_id)?.rarity) === 4 });
 let shouldRefresh2x2Plan = true;
 
 const farmScheduler = createScheduler('farm');
@@ -41,6 +45,8 @@ async function checkFarm() {
   }
 
   isCheckingFarm = true;
+  pushCheckAt = Infinity;
+  maturity.consumeDue();
   try {
     const result = await runFarmOperation('all');
     isFirstFarmCheck = false;
@@ -52,6 +58,7 @@ async function checkFarm() {
     return false;
   } finally {
     isCheckingFarm = false;
+    armFarmWake();
   }
 }
 
@@ -346,27 +353,45 @@ function startFarmCheckLoop(options = {}) {
   externalSchedulerMode = !!options.externalScheduler;
   farmLoopRunning = true;
   farmGeneration++;
+  wakeQueued = false;
   plantPacing = { lastPlantAt: null, defer: true };
   shouldRefresh2x2Plan = true;
   networkEvents.on('landsChanged', onLandsChangedPush);
+  networkEvents.on('ownFarmLandsUpdated', onOwnFarmLandsUpdated);
   if (!externalSchedulerMode) scheduleNextFarmCheck(1000); // 1 秒后首次检查
   startFertilizerBuyCheckTimer();
   startMysteryAutoBuyTimer();
 }
 
 /** 收到地块变化推送时的响应 */
-function onLandsChangedPush(lands) {
-  if (!isAutomationOn('farm_push')) return;
+function onLandsChangedPush(lands, hostGid) {
+  if (!farmLoopRunning || !isAutomationOn('farm') || !isConnected()) return;
   shouldRefresh2x2Plan = true;
-  if (isCheckingFarm) return;
-  const now = Date.now();
-  if (now - lastPushTime < 500) return; // 500ms 去抖
-  lastPushTime = now;
-  log('农场', `收到推送: ${lands.length}块土地变化，检查中...`, {
-    module: 'farm', event: '土地推送通知', result: 'trigger_check', count: lands.length
-  });
-  farmScheduler.setTimeoutTask('farm_push_check', 1000, async () => {
-    if (!isCheckingFarm) await checkFarm();
+  const urgent = hostGid === getUserState().gid && maturity.observe(lands, false, true);
+  if (isAutomationOn('farm_push')) pushCheckAt = Math.min(pushCheckAt, Date.now() + (urgent ? 0 : 500));
+  armFarmWake();
+}
+function onOwnFarmLandsUpdated(lands, full) {
+  if (!farmLoopRunning) return;
+  maturity.observe(lands, full);
+  armFarmWake();
+}
+function armFarmWake() {
+  if (!farmLoopRunning || wakeQueued || isCheckingFarm) return;
+  farmScheduler.clear('farm_maturity_check');
+  if (!isAutomationOn('farm') || !isConnected()) return;
+  const at = Math.min(maturity.nextAt(), isAutomationOn('farm_push') ? pushCheckAt : Infinity);
+  if (!Number.isFinite(at)) return;
+  const generation = farmGeneration;
+  farmScheduler.setTimeoutTask('farm_maturity_check', Math.max(farmOperationGuard.isPending() ? 500 : 0, at - Date.now()), async () => {
+    wakeQueued = true;
+    try {
+      await runExclusiveAutomationTask('farm_maturity_check', async () => {
+        if (farmLoopRunning && generation === farmGeneration) await checkFarm();
+      }, { detached: true });
+    } finally {
+      if (generation === farmGeneration) { wakeQueued = false; armFarmWake(); }
+    }
   });
 }
 
@@ -375,7 +400,10 @@ function stopFarmCheckLoop() {
   farmGeneration++;
   externalSchedulerMode = false;
   farmScheduler.clearAll();
+  maturity.reset();
+  pushCheckAt = Infinity;
   networkEvents.removeListener('landsChanged', onLandsChangedPush);
+  networkEvents.removeListener('ownFarmLandsUpdated', onOwnFarmLandsUpdated);
   stopFertilizerBuyCheckTimer();
   stopMysteryAutoBuyTimer();
 }
@@ -384,6 +412,8 @@ function refreshFarmCheckLoop(delayMs = 0) {
   if (!farmLoopRunning) return;
   refreshFertilizerBuyCheckTimer();
   shouldRefresh2x2Plan = true;
+  if (!isAutomationOn('farm_push')) pushCheckAt = Infinity;
+  armFarmWake();
   scheduleNextFarmCheck(delayMs);
 }
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import process from 'node:process'
 import { fileURLToPath, URL } from 'node:url'
@@ -9,6 +10,9 @@ import viteCompression from 'vite-plugin-compression'
 
 const webPackageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8'))
 
+const webBuiltAt = Date.now()
+const webBuildId = `${webPackageJson.appVersion || webPackageJson.version}-${randomUUID()}`
+
 // 后端面板端口：与 core 的 ADMIN_PORT 环境变量保持一致，默认 3900（3007 落在 Windows 端口排除区间会 EACCES）
 const ADMIN_PORT = Number(process.env.ADMIN_PORT) || 3900
 
@@ -16,6 +20,7 @@ const ADMIN_PORT = Number(process.env.ADMIN_PORT) || 3900
 export default defineConfig({
   plugins: [
     vue(),
+    { name: 'web-version-manifest', generateBundle() { this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ buildId: webBuildId, appVersion: webPackageJson.appVersion || webPackageJson.version, builtAt: webBuiltAt }) }) } },
     UnoCSS() as any,
     viteCompression({
       verbose: true,
@@ -54,6 +59,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 1000,
   },
   define: {
+    __WEB_BUILD_ID__: JSON.stringify(webBuildId),
     __APP_VERSION__: JSON.stringify(webPackageJson.appVersion || webPackageJson.version),
   },
   resolve: {

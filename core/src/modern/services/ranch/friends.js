@@ -7,8 +7,9 @@ const MCRanchFacilityConfig_json_1 = __importDefault(require("../../gameConfig/r
 const { rpc, inScene } = require('./transport');
 const network = require('../../utils/network');
 const { error, positiveId, positiveCount, quantity, itemDto, sumItems } = require('./model');
-const { animalDto } = require('./state');
+const { animalDto, ranchCareer } = require('./state');
 const reservations = require('./operation-state');
+const { recordOperation } = require('../stats');
 const { getAmbientSendContext, runWithSendContext } = require('./context');
 const { isFarmOnlyFriend } = require('./friend-eligibility');
 const { getServerTimeSec, logWarn } = require('../../utils/utils');
@@ -40,7 +41,7 @@ function targets(ranches) {
         .map((shelf) => ({ ranchId: quantity(ranch.ranch_inst_id), slot: shelf.slot_index,
         itemIds: shelf.lots.filter((lot) => lot.can_steal && !lot.stealers.some((id) => quantity(id) === gid)).map((lot) => quantity(lot.item_id)) })));
 }
-async function visit(hostGid, run) {
+async function withFriendVisit(hostGid, run) {
     const host = positiveId(hostGid, '好友GID');
     if (isFarmOnlyFriend(host))
         throw error('INVALID_ARGUMENT', '该好友仅有农场');
@@ -54,8 +55,7 @@ async function visit(hostGid, run) {
             const entry = await rpc('enterFriend', { host_gid: host, reason: 2 });
             if (quantity(entry.basic?.gid) !== host || !entry.homestead_cells)
                 throw error('RANCH_RESPONSE_MISMATCH', '好友牧场回包与目标不匹配');
-            const detail = await rpc('animals', { host_gid: host });
-            result = await run(entry, detail.ranches, host);
+            result = await run(entry, host);
             return result;
         }
         catch (error) {
@@ -77,11 +77,20 @@ async function visit(hostGid, run) {
         }
     });
 }
+function visit(hostGid, run) {
+    return withFriendVisit(hostGid, async (entry, host) => {
+        const detail = await rpc('animals', { host_gid: host });
+        return run(entry, detail.ranches, host);
+    });
+}
 async function getFriend(hostGid) {
     return visit(hostGid, async (entry, ranches, host) => {
         const eligible = targets(ranches);
         const times = await getInteractionTimes();
+        const machine = entry.homestead_cells.facilities.find((facility) => facility.module_type === 8 && facility.state === 1 && facility.feed_machine);
         return { gid: host, name: entry.basic.name, level: Number(entry.basic.big_farm_level),
+            career: await ranchCareer(Number(host)),
+            feedMachine: machine ? { id: quantity(machine.instance_id), count: machine.feed_machine.feed_count, capacity: machine.capacity } : null,
             canSteal: eligible.length > 0, stealableShelves: eligible.length,
             cleanableHazards: ranches.reduce((sum, ranch) => sum + cleanableHazards(ranch).length, 0),
             strokeRemaining: times.stroke, mosquitoRemaining: times.putMosquito,
@@ -130,11 +139,20 @@ function cleanableHazards(ranch) {
     return ranch.hazards.filter((hazard) => hazard.hazard_type !== 1 || quantity(hazard.owner) !== gid);
 }
 function interactionPlan(action, input, ranches, host, times) {
+    if (action === 'produceFriend') {
+        const animals = ranches.flatMap(ranch => ranch.animals);
+        const keyOf = (animal) => `${quantity(animal.ranch_inst_id)}:${animal.animal_inst_id}`;
+        const ready = animals.filter(animal => animal.can_deliver).map(keyOf).sort();
+        // 好友的一键生产只指定主人，由服务端选择执行时已经就绪的动物。
+        return { action, route: 'produce', label: '帮忙生产', payload: { host_gid: host, targets: [] },
+            count: ready.length, animalKeys: new Set(animals.map(keyOf)), target: `ranch:produceFriend:${host}`,
+            signature: JSON.stringify([host, ready]) };
+    }
     if (action === 'cleanFriend') {
         const pens = ranches.filter(ranch => cleanableHazards(ranch).length);
         const payload = { host_gid: host, ranch_inst_ids: pens.map(ranch => quantity(ranch.ranch_inst_id)) };
         const hazards = pens.flatMap(ranch => cleanableHazards(ranch).map((hazard) => `${quantity(ranch.ranch_inst_id)}:${quantity(hazard.hazard_id)}`));
-        return { action, label: '清理好友牧场', payload, count: hazards.length, target: `ranch:cleanFriend:${host}`,
+        return { action, route: 'clean', label: '清理好友牧场', payload, count: hazards.length, target: `ranch:cleanFriend:${host}`,
             signature: JSON.stringify({ action, payload, hazards }) };
     }
     const ranchId = positiveId(input.ranchId, '牧场设施');
@@ -166,35 +184,46 @@ function interactionPlan(action, input, ranches, host, times) {
         // 同一栏舍的未决投放始终共用目标，不因新污物而重复提交。
         marker = { mosquitoes: state.mosquitoes, limit: state.mosquitoLimit, hazards: ranch.hazards.map((hazard) => quantity(hazard.hazard_id)) };
     }
-    return { action, label, payload, marker, remaining: times[action], count: 1,
+    return { action, route: action, label, payload, marker, remaining: times[action], count: 1,
         target: `ranch:${action}:${host}:${ranchId}${action === 'stroke' ? `:${payload.target.animal_inst_id}` : ''}`,
         signature: JSON.stringify({ action, payload, marker }) };
 }
-async function prepareInteraction(action, input) {
+function withInteractionPlan(action, input, run) {
     return visit(input.hostGid, async (_entry, ranches, host) => {
-        const plan = interactionPlan(action, input, ranches, host, action === 'cleanFriend' ? null : await getInteractionTimes());
-        return { action, label: plan.label, costs: [], costItems: [], rewards: [], count: plan.count,
-            expected: { signature: plan.signature }, skipped: plan.count === 0 };
+        const times = action === 'stroke' || action === 'putMosquito' ? await getInteractionTimes() : null;
+        return run(interactionPlan(action, input, ranches, host, times));
     });
 }
-async function commitInteraction(plan) {
+function prepareInteraction(action, input) {
+    return withInteractionPlan(action, input, plan => ({
+        action, label: plan.label, costs: [], costItems: [], rewards: [], count: plan.count,
+        expected: { signature: plan.signature }, skipped: plan.count === 0,
+    }));
+}
+async function commitInteraction(plan, ranch) {
+    const production = plan.action === 'produceFriend';
+    const emptyNotice = production ? '好友当前没有可帮生产的动物' : '当前已无可清理项目';
     if (!plan.count)
-        return { action: plan.action, status: 'skipped', costs: [], rewards: [], completed: 0, snapshot: null };
+        return { action: plan.action, status: 'skipped', costs: [], rewards: [], completed: 0, snapshot: null,
+            notice: emptyNotice, refreshRequired: true };
     return reservations.forCurrentAccount().spend({ target: plan.target, label: plan.label, costs: [], balances: [] }, async () => {
         const reset = nextQuotaReset();
-        const reply = await rpc(plan.action === 'cleanFriend' ? 'clean' : plan.action, plan.payload, true);
-        const remaining = Number(quantity(reply.remaining_times));
+        const reply = await rpc(plan.route, plan.payload, true);
+        const remaining = plan.remaining === undefined ? undefined : Number(quantity(reply.remaining_times));
         const invalid = () => { throw error('RANCH_RESULT_UNKNOWN', `${plan.label}结果未能确认，请刷新核对，勿重复提交`); };
-        if (plan.action !== 'cleanFriend' && remaining !== plan.remaining - 1)
+        if (remaining !== undefined && remaining !== plan.remaining - 1)
             invalid();
         let rewards;
         let completed = 1;
-        if (plan.action === 'cleanFriend') {
+        if (production || plan.action === 'cleanFriend') {
             const keys = new Set();
             for (const row of reply.op_results) {
-                const key = `${quantity(row.facility_inst_id)}:${quantity(row.target_id)}`;
-                if (row.kind !== 3 || !plan.payload.ranch_inst_ids.includes(quantity(row.facility_inst_id))
-                    || BigInt(quantity(row.target_id)) <= 0n || keys.has(key) || row.costs.length)
+                const facility = quantity(row.facility_inst_id);
+                const target = quantity(row.target_id);
+                const key = `${facility}:${target}`;
+                const matches = production ? row.kind === 1 && plan.animalKeys.has(key)
+                    : row.kind === 3 && plan.payload.ranch_inst_ids.includes(facility) && BigInt(target) > 0n;
+                if (!matches || keys.has(key) || row.costs.length)
                     invalid();
                 keys.add(key);
             }
@@ -223,20 +252,24 @@ async function commitInteraction(plan) {
         }
         if (rewards.some((item) => BigInt(quantity(item.count)) <= 0n))
             invalid();
-        if (plan.action !== 'cleanFriend')
+        if (remaining !== undefined)
             rememberQuota(plan.action, remaining, reset);
+        // 放蚊子回包包含栏舍当前的全部污物，用它规划下一只。
+        if (plan.action === 'putMosquito' && ranch)
+            ranch.hazards = reply.hazards;
         const items = sumItems(rewards);
+        if ((production || plan.action === 'cleanFriend') && completed > 0)
+            recordOperation('helpFarming', completed, 'ranch');
+        const completedNotice = production ? `好友的 ${completed} 只动物已开始生产` : `${plan.label}完成`;
         return { action: plan.action, status: completed ? 'confirmed' : 'skipped', snapshot: null, costs: [], rewards: items, completed,
-            remainingTimes: plan.action === 'cleanFriend' ? undefined : remaining, triggered: reply.triggered === true, refreshRequired: true,
-            notice: `${plan.label}${completed ? '完成' : '当前已无可清理项目'}${reply.triggered ? '，触发巨大变异' : ''}${items.length ? `，获得 ${items.map((item) => `${item.name} ×${item.count}`).join('、')}` : ''}` };
+            remainingTimes: remaining, triggered: reply.triggered === true, refreshRequired: true,
+            notice: `${completed ? completedNotice : emptyNotice}${reply.triggered ? '，触发巨大变异' : ''}${items.length ? `，获得 ${items.map((item) => `${item.name} ×${item.count}`).join('、')}` : ''}` };
     });
 }
 async function interact(action, input) {
-    return visit(input.hostGid, async (_entry, ranches, host) => {
-        const plan = interactionPlan(action, input, ranches, host, action === 'cleanFriend' ? null : await getInteractionTimes());
-        if (!plan.count)
-            return commitInteraction(plan);
-        if (input.expected?.signature !== plan.signature)
+    return withInteractionPlan(action, input, plan => {
+        const direct = action === 'produceFriend' && input.direct === true && input.expected === undefined;
+        if (plan.count && !direct && input.expected?.signature !== plan.signature)
             throw error('RANCH_OFFER_CHANGED', '好友牧场状态已变化，请重新确认');
         return commitInteraction(plan);
     });
@@ -276,6 +309,8 @@ async function commitSteal(host, ranches, plan) {
         }
         const completed = reply.op_results.length;
         const rewards = sumItems(reply.op_results.flatMap((row) => row.rewards));
+        if (completed > 0)
+            recordOperation('steal', completed, 'ranch');
         const notice = rewards.length ? `获得 ${rewards.map((item) => `${item.name} ×${item.count}`).join('、')}` : '当前没有可偷取的产物';
         return { action: 'steal', status: completed ? 'confirmed' : 'skipped', snapshot: null, costs: [],
             rewards, completed, refreshRequired: true,
@@ -322,7 +357,7 @@ async function automateFriend(hostGid, enabled, shouldYield = () => false, onOut
                 onOutcome?.(outcome, nickname);
             return outcome;
         }
-        // 可偷产物可能被好友收走，先处理当前货架再做清理和需要查询次数的互动。
+        // 先处理货架，再用本次拜访读到的栏舍安排帮忙和限次互动。
         if (!progress.stealChecked) {
             if (enabled('steal')) {
                 const plan = quote(host, ranches);
@@ -331,22 +366,26 @@ async function automateFriend(hostGid, enabled, shouldYield = () => false, onOut
             }
             progress.stealChecked = true;
         }
-        let cleaned = false;
-        if (!progress.cleanChecked) {
-            if (enabled('cleanFriend')) {
-                const plan = interactionPlan('cleanFriend', {}, ranches, host, null);
+        let ranchesChanged = false;
+        for (const [action, checked] of [['produceFriend', 'produceChecked'], ['cleanFriend', 'cleanChecked']]) {
+            if (progress[checked])
+                continue;
+            if (enabled(action)) {
+                const plan = interactionPlan(action, {}, ranches, host, null);
                 if (plan.count) {
                     if (pause())
                         return { results, times, yielded: true };
-                    cleaned = (await act(plan, () => commitInteraction(plan)))?.status === 'confirmed';
+                    const outcome = await act(plan, () => commitInteraction(plan));
+                    if (outcome?.status === 'confirmed')
+                        ranchesChanged = true;
                 }
             }
-            progress.cleanChecked = true;
+            progress[checked] = true;
         }
         if (!enabled('stroke') && !enabled('putMosquito'))
             return { results, times };
         if (!progress.pending) {
-            if (cleaned) {
+            if (ranchesChanged) {
                 if (pause())
                     return { results, times, yielded: true };
                 ranches = (await rpc('animals', { host_gid: host })).ranches;
@@ -381,13 +420,10 @@ async function automateFriend(hostGid, enabled, shouldYield = () => false, onOut
                 if (pause())
                     return { results, times, yielded: true };
                 const plan = interactionPlan(step.action, step, ranches, host, times);
-                const outcome = await act(plan, () => commitInteraction(plan));
+                const outcome = await act(plan, () => commitInteraction(plan, ranch));
                 if (outcome)
                     times[step.action] = outcome.remainingTimes;
                 if (outcome && step.action === 'putMosquito' && --step.remaining > 0 && times.putMosquito > 0) {
-                    if (pause())
-                        return { results, times, yielded: true };
-                    ranches = (await rpc('animals', { host_gid: host })).ranches;
                     continue;
                 }
             }
@@ -396,4 +432,4 @@ async function automateFriend(hostGid, enabled, shouldYield = () => false, onOut
         return { results, times };
     });
 }
-module.exports = { getFriend, prepareSteal, steal, getInteractionTimes, getInteractionQuotaResetAt, prepareInteraction, interact, automateFriend };
+module.exports = { getFriend, withFriendVisit, prepareSteal, steal, getInteractionTimes, getInteractionQuotaResetAt, prepareInteraction, interact, automateFriend };

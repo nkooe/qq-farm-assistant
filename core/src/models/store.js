@@ -236,6 +236,7 @@ const DEFAULT_ACCOUNT_CONFIG = {
     friendQuietHours: DEFAULT_QUIET_HOURS,
     knownFriendGids: [],
     friendBlacklist: [],
+    ranchFriendBlacklist: [],
     plantBlacklist: DEFAULT_PLANT_BLACKLIST,
     emailClaimHour: 10,
     stealDelaySeconds: 1,
@@ -456,6 +457,7 @@ function cloneAccountConfig(config = DEFAULT_ACCOUNT_CONFIG) {
         friendQuietHours: { ...config.friendQuietHours || DEFAULT_ACCOUNT_CONFIG.friendQuietHours },
         knownFriendGids,
         friendBlacklist: normalizeFriendBlacklist(config.friendBlacklist),
+        ranchFriendBlacklist: normalizeRanchFriendBlacklist(config.ranchFriendBlacklist),
         plantingStrategy: ALLOWED_PLANTING_STRATEGIES.includes(String(config.plantingStrategy || ''))
             ? String(config.plantingStrategy) : DEFAULT_ACCOUNT_CONFIG.plantingStrategy,
         preferredSeedId: Math.max(0, Number.parseInt(config.preferredSeedId, 10) || 0),
@@ -593,6 +595,7 @@ function normalizeAccountConfig(raw, defaults = accountDefaults) {
     }
 
     // 黑名单
+    if (input.ranchFriendBlacklist !== undefined) cfg.ranchFriendBlacklist = normalizeRanchFriendBlacklist(input.ranchFriendBlacklist);
     if (Array.isArray(input.friendBlacklist)) {
         cfg.friendBlacklist = normalizeFriendBlacklist(input.friendBlacklist);
     }
@@ -933,6 +936,7 @@ function getConfigSnapshot(accountId) {
         friendQuietHours: { ...cfg.friendQuietHours },
         knownFriendGids: [...cfg.knownFriendGids || []],
         friendBlacklist: [...cfg.friendBlacklist || []],
+        ranchFriendBlacklist: [...cfg.ranchFriendBlacklist || []],
         plantBlacklist: [...cfg.plantBlacklist || []],
         emailClaimHour: cfg.emailClaimHour,
         stealDelaySeconds: normalizeActionDelay(cfg.stealDelaySeconds, 1),
@@ -1015,6 +1019,7 @@ function applyConfigSnapshot(patch = {}, opts = {}) {
             end: normalizeTimeString(patch.friendQuietHours.end, prev.end || '07:00')
         };
     }
+    if (patch.ranchFriendBlacklist !== undefined) cfg.ranchFriendBlacklist = normalizeRanchFriendBlacklist(patch.ranchFriendBlacklist);
     if (Array.isArray(patch.friendBlacklist)) {
         cfg.friendBlacklist = normalizeFriendBlacklist(patch.friendBlacklist);
     }
@@ -1169,6 +1174,23 @@ function setKnownFriendGids(accountId, gids) {
     return [...normalized];
 }
 
+function normalizeRanchFriendBlacklist(raw = []) {
+    if (!Array.isArray(raw) || raw.length > 10000 || raw.some(gid => !Number.isSafeInteger(gid) || gid <= 0))
+        throw Object.assign(new Error('牧场黑名单 GID 必须为正整数列表'), { code: 'INVALID_CONFIG' });
+    return [...new Set(raw)];
+}
+function getRanchFriendBlacklist(accountId) {
+    return [...getAccountConfigSnapshot(accountId).ranchFriendBlacklist];
+}
+function setRanchFriendBlacklist(accountId, list) {
+    return applyConfigSnapshot({ ranchFriendBlacklist: normalizeRanchFriendBlacklist(list) }, { accountId }).ranchFriendBlacklist;
+}
+function addRanchFriendToBlacklist(accountId, gid) {
+    const list = getRanchFriendBlacklist(accountId);
+    if (list.includes(gid)) return false;
+    setRanchFriendBlacklist(accountId, [...list, gid]);
+    return true;
+}
 function normalizeFriendBlacklist(raw) {
     if (!Array.isArray(raw))
         return [];
@@ -1804,6 +1826,9 @@ module.exports = {
     getConfigSnapshot,
     applyConfigSnapshot,
     getAutomation,
+    getRanchFriendBlacklist,
+    setRanchFriendBlacklist,
+    addRanchFriendToBlacklist,
     getFertilizerConfigRevision,
     setAutomation,
     getAutoCodeRefresh,

@@ -14,6 +14,7 @@ function registerModernFeatureRoutes(context) {
   const get = (path, method, args = () => []) => app.get(path, withAccount((id, req) => featureProvider[method](id, ...args(req))));
   const post = (path, method, args) => app.post(path, withAccount((id, req) => featureProvider[method](id, ...args(req))));
   get('/api/ranch', 'getRanchState', req => [req.query.view || 'animals', req.query.shopId, req.query.hostGid]);
+  post('/api/ranch/illustrated/clear-new', 'clearRanchIllustratedNew', () => []);
   post('/api/ranch/:action/quote', 'prepareRanchAction', req => [req.params.action, req.body]);
   post('/api/ranch/:action', 'operateRanch', req => [req.params.action, req.body]);
   get('/api/activities/muge', 'getMugeActivity');

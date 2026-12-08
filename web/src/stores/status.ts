@@ -5,6 +5,7 @@ import { io } from 'socket.io-client'
 import { computed, ref, watch } from 'vue'
 import api from '@/api'
 import { useAccountStore } from '@/stores/account'
+import { useAppUpdateStore } from '@/stores/app-update'
 import { useUserStore } from '@/stores/user'
 
 // Define interfaces for better type checking
@@ -45,6 +46,7 @@ export const useStatusStore = defineStore('status', () => {
   const tokenRef = useStorage('admin_token', '')
 
   let socket: Socket | null = null
+  let reconnectCount = 0
 
   // —— 实时日志批量合并 ——
   // WS 日志洪水（务农循环时每秒多条）若逐条 push，日志列表会持续全量重渲染。
@@ -237,6 +239,7 @@ export const useStatusStore = defineStore('status', () => {
 
     socket.on('connect', () => {
       realtimeConnected.value = true
+      useAppUpdateStore().syncSocketState(false, ++reconnectCount)
       if (currentRealtimeAccountId.value) {
         socket?.emit('subscribe', { accountId: currentRealtimeAccountId.value })
       }
@@ -247,10 +250,12 @@ export const useStatusStore = defineStore('status', () => {
 
     socket.on('disconnect', () => {
       realtimeConnected.value = false
+      useAppUpdateStore().syncSocketState(true, reconnectCount)
     })
 
     socket.on('connect_error', (err) => {
       realtimeConnected.value = false
+      useAppUpdateStore().syncSocketState(true, reconnectCount)
       console.error('[realtime] 连接失败:', err.message)
     })
 
@@ -281,6 +286,7 @@ export const useStatusStore = defineStore('status', () => {
   }
 
   function disconnectRealtime() {
+    useAppUpdateStore().syncSocketState(false, reconnectCount)
     if (!socket)
       return
     socket.off('connect')

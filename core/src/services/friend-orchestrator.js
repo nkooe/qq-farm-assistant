@@ -34,13 +34,12 @@ const {
   acceptFriends,
   getApplications,
   clearAllInvalidKnownFriendGidCooldown,
+  canScanFriend, hasDueFriendSummary,
 } = require('./friend-api');
 const {
   checkDailyReset,
   canOperate,
   canOperateBad,
-  canGetExpByCandidates,
-  hasKnownHelpExpLimits,
   getCanGetHelpExp,
   setCanGetHelpExp,
   getHelpAutoDisabledByLimit,
@@ -56,7 +55,6 @@ const {
 const { sellAllFruits } = require('./warehouse');
 const {
   getFriendsList,
-  fetchFriendsDogInfo,
   setFriendsListCache,
 } = require('./friend-land-analyzer');
 
@@ -112,7 +110,7 @@ function computeEffectiveTurbo() {
 }
 
 /** 同步独占模式：进入时暂停其它巡查，退出时按各自开关恢复 */
-function syncTurboExclusiveMode(accountId) {
+function syncTurboExclusiveMode(_accountId) {
   const effective = computeEffectiveTurbo();
 
   // 首次调用仅建立基线，避免与 worker-manager 的常规启动逻辑重复启停：
@@ -154,9 +152,6 @@ const friendScheduler = createScheduler('friend');
 let badExecutedOnStartup = false;
 let consecutiveBadFailureCount = 0;
 // 护主犬缓存全量刷新周期（30 分钟）：周期性重拉好友狗信息，清理伪护主犬、发现新护主犬
-const DOG_INFO_FULL_REFRESH_TTL_MS = 30 * 60 * 1000;
-let lastFullDogInfoRefreshAt = 0;
-let dogInfoBootstrapReadyAt = 0;
 // 当前巡查账号 id（checkFriends 开头写入），供经验上限持久化回调使用，
 // 避免依赖容器内可能为空的环境变量 FARM_ACCOUNT_ID。
 let currentAccountId = '';
@@ -191,13 +186,13 @@ let turboFriendsListCacheAt = 0;
 async function getCachedFriendsList(forceRefresh = false) {
   const turboMode = !!isAutomationOn('friend_turbo_mode');
   if (
-    turboMode && !forceRefresh &&
+    turboMode && !forceRefresh && !hasDueFriendSummary() &&
     turboFriendsListCache &&
     (Date.now() - turboFriendsListCacheAt) < TURBO_FRIENDS_LIST_TTL_MS
   ) {
     return turboFriendsListCache;
   }
-  const reply = await getAllFriends();
+  const reply = await getAllFriends(forceRefresh);
   if (turboMode) {
     turboFriendsListCache = reply;
     turboFriendsListCacheAt = Date.now();
@@ -213,7 +208,6 @@ function clearFriendsListCache() {
 
 async function bootstrapFriendDogInfoCacheIfNeeded() {
   // 启动不做阻塞全量探测；未知宠物由独立的空闲分批同步补齐。
-  return;
 }
 
 function persistFriendRuntimePatch(patch, accountId) {
@@ -365,7 +359,7 @@ async function checkFriends(options = {}) {
   const signal = delayController.signal;
   const canContinue = () => generation === friendGeneration && !signal.aborted && isConnected() && isGatewayHealthyForBusiness(getGatewayLoad())
     && isAutomationOn('friend') && !inFriendQuietHours() && (!options.canContinue || options.canContinue());
-  const allowedTarget = (target, type) => canContinue() && isAutomationOn(`friend_${type}`)
+  const allowedTarget = (target, type) => canContinue() && canScanFriend(toNum(target.gid)) && isAutomationOn(`friend_${type}`)
     && !(type === 'steal' && computeEffectiveTurbo())
     && !getFriendBlacklistDetails(accountId).some(item => Number(item.gid) === Number(target.gid) && item[type === 'steal' ? 'skipSteal' : 'skipHelp']);
   checkDailyReset();
@@ -421,6 +415,7 @@ async function checkFriends(options = {}) {
     if (doSteal) {
       for (const friend of rawFriends) {
         const gid = toNum(friend.gid);
+        if (!canScanFriend(gid)) continue;
         if (gid === userState.gid) continue;
         if (visitedGids.has(gid)) continue;
         if (blacklist.has(gid) && blacklist.get(gid).skipSteal) continue;
@@ -448,6 +443,7 @@ async function checkFriends(options = {}) {
         // Experience limit reached — only help guard dog friends
         for (const friend of rawFriends) {
           const gid = toNum(friend.gid);
+        if (!canScanFriend(gid)) continue;
           if (gid === userState.gid) continue;
           if (!guardDogGidSet.has(gid)) continue;
           if (blacklist.has(gid) && blacklist.get(gid).skipHelp) continue;
@@ -497,6 +493,7 @@ async function checkFriends(options = {}) {
     } else {
       for (const friend of rawFriends) {
         const gid = toNum(friend.gid);
+        if (!canScanFriend(gid)) continue;
         if (gid === userState.gid) continue;
         if (blacklist.has(gid) && blacklist.get(gid).skipHelp) continue;
 
@@ -541,7 +538,8 @@ async function checkFriends(options = {}) {
       let lastVisitAt = null;
       for (const target of stealTargets) {
         // 等待在事务锁外；修改开关、黑名单或停止账号会取消后续访问。
-        while (lastVisitAt !== null && allowedTarget(target, 'steal')) {
+        while (allowedTarget(target, 'steal')) {
+          if (lastVisitAt === null) break;
           const remaining = Math.max(50, getStealDelaySeconds(accountId) * 1000) - (performance.now() - lastVisitAt);
           if (remaining <= 0) break;
           await pause(Math.min(250, remaining), undefined, { signal });
@@ -604,7 +602,7 @@ async function checkFriends(options = {}) {
         }
         try {
           const result = await runExclusiveAutomationTask('friend_help', () => {
-            if (!canContinue() || (!turboMode && !allowedTarget(target, 'help'))) return null;
+            if (!canContinue() || !canScanFriend(toNum(target.gid)) || (!turboMode && !allowedTarget(target, 'help'))) return null;
             return visitFriendForHelp(target, tally, userState.gid, accountId,
               ignoreExpLimit, helpExpReached || turboMode, turboMode);
           });
@@ -662,6 +660,7 @@ async function checkFriends(options = {}) {
 
       for (const friend of rawFriends) {
         const gid = toNum(friend.gid);
+        if (!canScanFriend(gid)) continue;
         if (gid === userState.gid) continue;
         if (badVisited.has(gid)) continue;
         if (blacklist.has(gid)) continue;
@@ -709,7 +708,7 @@ async function checkFriends(options = {}) {
           }
 
           try {
-            const result = await runExclusiveAutomationTask('friend_visit', () => canContinue() && isAutomationOn('friend_bad') ? visitFriend(target, tally, userState.gid, accountId) : null);
+            const result = await runExclusiveAutomationTask('friend_visit', () => canContinue() && canScanFriend(toNum(target.gid)) && isAutomationOn('friend_bad') ? visitFriend(target, tally, userState.gid, accountId) : null);
             if (trackBadVisitResult(result, target, { source: 'friend_check' })) {
               break;
             }
@@ -787,8 +786,6 @@ function startFriendCheckLoop(opts = {}) {
 
   externalSchedulerMode = !!opts.externalScheduler;
   friendLoopRunning = true;
-  lastFullDogInfoRefreshAt = 0;
-  dogInfoBootstrapReadyAt = Date.now() + (2 * 60 * 1000);
 
   // Sync operation limits callback
   setOperationLimitsCallback(updateOperationLimits);
@@ -821,8 +818,6 @@ function stopFriendCheckLoop() {
   delayController = new AbortController();
   friendLoopRunning = false;
   externalSchedulerMode = false;
-  lastFullDogInfoRefreshAt = 0;
-  dogInfoBootstrapReadyAt = 0;
   // 【2026-08-13】清理极速务农好友列表短 TTL 缓存，避免停止后残留旧名单
   turboFriendsListCache = null;
   turboFriendsListCacheAt = 0;
@@ -1029,6 +1024,7 @@ async function runBadOnceOnStartup(force = false) {
 
     for (const friend of rawFriends) {
       const gid = toNum(friend.gid);
+        if (!canScanFriend(gid)) continue;
       if (gid === userState.gid) continue;
       if (badVisited.has(gid)) continue;
       if (blacklist.has(gid)) continue;
@@ -1090,7 +1086,7 @@ async function runBadOnceOnStartup(force = false) {
       );
 
       try {
-        const result = await runExclusiveAutomationTask('friend_visit', () => canContinue() ? visitFriend(target, tally, userState.gid, accountId) : null);
+        const result = await runExclusiveAutomationTask('friend_visit', () => canContinue() && canScanFriend(toNum(target.gid)) ? visitFriend(target, tally, userState.gid, accountId) : null);
         if (!result) break;
         processedCount++;
         if (trackBadVisitResult(result, target, { source: 'startup_bad' })) {
@@ -1122,7 +1118,7 @@ async function runBadOnceOnStartup(force = false) {
     if (tally.putWeed > 0) summary.push(`放草${tally.putWeed}`);
 
     log('好友',
-      `========== ${label}结束 ========== 处理${processedCount}人${
+      `========== ${label}结束 ========== 处理${processedCount}人${ 
         summary.length > 0 ? ` → ${summary.join('/')}` : ''}`,
       {
         module: 'friend',

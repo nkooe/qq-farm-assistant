@@ -4,6 +4,10 @@ import api from '@/api'
 import { useAccountStore } from '@/stores/account'
 
 export interface AutomationConfig {
+  ranch_activate_shed?: boolean
+  ranch_friend_produce?: boolean
+  ranch_feed_normal_stage?: 'any' | 'longest' | 'to_production' | 'near_harvest'
+  ranch_feed_organic_stage?: 'any' | 'longest' | 'to_production' | 'near_harvest'
   ranch_harvest?: boolean
   ranch_produce?: boolean
   ranch_buy?: boolean

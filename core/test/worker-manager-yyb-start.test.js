@@ -72,6 +72,24 @@ function harness(t, reconnect = {}, overrides = {}) {
   return { manager, workers, created, requests, accounts, scheduler, config };
 }
 
+test('worker ranch blacklist messages persist only valid IDs in the current account and ignore a replaced worker', async t => {
+  const h = harness(t); const saved = [];
+  t.mock.method(store, 'addRanchFriendToBlacklist', (id, gid) => { saved.push([id, gid]); return true; });
+  t.mock.method(store, 'addFriendToBlacklist', () => assert.fail('farm blacklist must be independent'));
+  const account = { id: 'ranch-A', userId: 1001, name: 'fixture', platform: 'qq', autoStart: true };
+  h.accounts.push(account);
+  assert.equal(await h.manager.startWorker(account), true);
+  const native = h.created[0];
+  for (const gid of ['12', 0, -1, 1.2, Number.MAX_SAFE_INTEGER + 1]) native.emit('message', { type: 'ranch_friend_blacklist_add', gid });
+  assert.deepEqual(saved, []);
+  native.emit('message', { type: 'ranch_friend_blacklist_add', gid: 12 });
+  assert.deepEqual(saved, [['ranch-A', 12]]);
+  assert.equal(native.messages.at(-1).type, 'config_sync');
+  h.workers[account.id] = { process: {} };
+  native.emit('message', { type: 'ranch_friend_blacklist_add', gid: 13 });
+  assert.deepEqual(saved, [['ranch-A', 12]]);
+});
+
 test('selected proxy reaches the worker and an unavailable proxy creates no direct worker', async (t) => {
   const h = harness(t, {}, { resolveAccountProxy: async account => {
     if (account.proxyProfileId !== 7) throw new Error('代理配置不可用');

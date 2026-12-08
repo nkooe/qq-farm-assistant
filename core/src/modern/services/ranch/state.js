@@ -6,6 +6,8 @@ const { animalMap, mutationMap, cubMap, canMap, facilityMap, itemMap, taskMap, i
 const { getServerTimeSec } = require('../../utils/utils');
 const { isFarmOnlyFriend } = require('./friend-eligibility');
 const { types } = require('../../utils/proto');
+const { getUserState } = require('../../utils/network');
+const { getCareerInfoOrNull } = require('../career');
 function bagItems(bag) {
     return [...bag.physical_items, ...bag.virtual_items];
 }
@@ -36,18 +38,25 @@ async function resourceBalance(raw, id) {
 function animalDto(animal) {
     const cfg = animalMap.get(Number(animal.animal_id));
     const stageNames = ['未知', '幼崽期', '成长期', '生产期', '成熟期', '可收获'];
+    const deliveringUntilMs = Number(animal.delivering_until_ms) || null;
     const nextTimes = [animal.infant_ready_at_ms, animal.grow_ready_at_ms, animal.produce_ready_at_ms, animal.mature_ready_at_ms].map(Number).filter(time => time > getServerTimeSec() * 1000);
     const mutation = animal.mutation;
     return {
         id: animal.animal_inst_id, ranchId: quantity(animal.ranch_inst_id), animalId: Number(animal.animal_id), slot: animal.slot_index,
         name: `${mutation?.mutation_type ? '巨大' : ''}${cfg?.name || `动物${animal.animal_id}`}`, image: itemDto({ id: (mutation?.mutation_type && mutationMap.get(Number(animal.animal_id))?.giant_product_item) || cfg?.product_item?.id || Number(animal.animal_id), count: 1 }).image,
         stage: animal.stage, stageName: animal.can_harvest ? '可收获' : animal.can_deliver ? '可生产' : animal.grass_blocked ? '缺少牧草' : stageNames[animal.stage],
-        nextAtMs: nextTimes.length ? Math.min(...nextTimes) : null, grassBlocked: animal.grass_blocked,
+        nextAtMs: nextTimes.length ? Math.min(...nextTimes) : null, deliveringUntilMs, grassBlocked: animal.grass_blocked,
         produceCount: animal.produce_count, maxProduceCount: cfg?.max_produce_count ?? null,
         canProduce: animal.can_deliver, canHarvest: animal.can_harvest, canFeed: animal.can_feed, canRelease: animal.can_donate,
         limitedCanUsed: animal.limited_can_used,
         mutation: mutation ? { type: mutation.mutation_type, source: mutation.source, weightX10: mutation.weight_display_x10, finalWeightX10: mutation.weight_final_x10, tier: mutation.tier, canStroke: mutation.strokable } : null,
     };
+}
+function isPendingShed(facility) {
+    return facility.module_type === 7 && facility.facility_id === 6002001 && facility.state === 3;
+}
+function canActivateShed(facility, level) {
+    return level >= 21 && isPendingShed(facility);
 }
 function facilityDto(facility, level) {
     const metadata = facilityMap.get(Number(facility.facility_id));
@@ -60,7 +69,7 @@ function facilityDto(facility, level) {
     return {
         id: quantity(facility.instance_id), facilityId: facility.facility_id,
         name: metadata?.name || `设施${facility.facility_id}`, moduleType: facility.module_type,
-        state: facility.state, active: facility.state === 1,
+        state: facility.state, active: facility.state === 1, canActivate: canActivateShed(facility, level),
         level: facility.level, capacity: facility.capacity, upgradeState: facility.upgrade_state,
         upgradeEndTime: Number(facility.upgrade_end_time),
         next: next ? { level: next.level, capacity: next.capacity, durationSec: next.upgrade_secs, requiredLevel: requirement ? Number(requirement[1]) : null, costs,
@@ -78,16 +87,19 @@ function facilityDto(facility, level) {
         } : null,
     };
 }
-async function loadRaw(cells) {
-    const currentCells = cells || await rpc('cells');
+async function loadBag() {
     const bag = await rpc('bag', { global_scene_id: 2 });
     if (bag.global_scene_id !== 2)
         throw error('RANCH_RESPONSE_MISMATCH', '牧场背包场景不匹配');
-    return { cells: currentCells, bag };
+    return bag;
+}
+async function loadRaw(cells) {
+    return { cells: cells || await rpc('cells'), bag: await loadBag() };
 }
 function shedAwaitingActivation(raw) {
     // 达到开放条件后，服务器下发待激活的一级棚和正式实例 ID。
-    return raw.cells.facilities.find((facility) => facility.module_type === 7 && facility.facility_id === 6002001 && facility.state === 3);
+    const { level } = levelInfo(Number(balance(raw.bag, 1102).total));
+    return raw.cells.facilities.find((facility) => canActivateShed(facility, level));
 }
 function snapshot(raw) {
     const info = levelInfo(Number(balance(raw.bag, 1102).total));
@@ -96,15 +108,20 @@ function snapshot(raw) {
         currencies: [1007, 1002, 1005, 1008, 7002].map(id => ({ ...itemDto({ id, count: balance(raw.bag, id).total }), locked: balance(raw.bag, id).locked })),
         buckets: [7003, 7004].map(id => ({ id, seconds: balance(raw.bag, id).total })),
         grass: balance(raw.bag, 7001).total,
+        hourglassSeconds: balance(raw.bag, 1006).total,
         facilities: raw.cells.facilities.filter((facility) => [6, 7, 8].includes(facility.module_type)).map((facility) => facilityDto(facility, info.level)),
     };
+}
+function canLockRanchItem(item) {
+    const type = itemMap.get(Number(item.id))?.type;
+    return BigInt(quantity(item.uid)) > 0n && (item.is_locked || type === 106 || type === 107);
 }
 function inventory(raw) {
     return raw.bag.physical_items.map((item) => {
         const metadata = itemMap.get(Number(item.id));
         const animal = cubMap.get(Number(item.id));
         return {
-            ...itemDto(item), uid: quantity(item.uid), locked: item.is_locked, tabId: Number(item.tab_id) || Number(metadata?.show_tab_ids) || 0,
+            ...itemDto(item), uid: quantity(item.uid), locked: item.is_locked, lockable: canLockRanchItem(item), tabId: Number(item.tab_id) || Number(metadata?.show_tab_ids) || 0,
             type: metadata?.type || 0, sellPrices: item.show?.sells?.map(itemDto) || [],
             canSell: salePrices(item).length > 0,
             can: canMap.get(Number(item.id)) || null, animalId: animal?.id || null, giantCub: !!animal?.giantCubItemId,
@@ -177,14 +194,14 @@ async function market(raw) {
         }),
     };
 }
-async function canCatalog(raw, slotType = 6) {
+async function ranchMallCatalog(raw, slotType = 6, cansOnly = false) {
     if (![6, 7].includes(slotType))
-        throw error('INVALID_ARGUMENT', '未知牧场罐头商城');
+        throw error('INVALID_ARGUMENT', '未知牧场商城');
     const reply = await rpc('canShop', { slot_type: slotType, is_manual_open: true, global_scene_id: 2 });
     const now = getServerTimeSec();
     const goods = [];
     for (const good of reply.goods_list) {
-        if (!good.reward_items.length || good.reward_items.some((item) => !canMap.has(Number(item.id))))
+        if (!good.reward_items.length || good.reward_items.some((item) => !canMap.has(Number(item.id)) && (cansOnly || Number(item.id) !== 1006)))
             continue;
         const promotion = Number(good.discount_price) > 0 && Number(good.promotion_start_time) <= now && now < Number(good.promotion_end_time);
         const price = itemDto({ id: good.price.id, count: promotion ? good.discount_price : good.price.count });
@@ -200,8 +217,22 @@ async function canCatalog(raw, slotType = 6) {
     }
     return { slotType, goods };
 }
+function canCatalog(raw, slotType = 6) {
+    return ranchMallCatalog(raw, slotType, true);
+}
+async function ranchCareer(gid) {
+    const career = (await getCareerInfoOrNull(gid))?.ranch;
+    if (!career)
+        return null;
+    return {
+        ...career,
+        products: career.products.filter((item) => item.count > 0).map((item) => ({
+            ...itemDto(item), type: itemMap.get(item.id)?.type,
+        })),
+    };
+}
 async function getState(view = 'animals', shopId, hostGid) {
-    if (!['animals', 'facilities', 'bag', 'shop', 'market', 'tasks', 'friends', 'illustrated', 'activities', 'cans'].includes(view))
+    if (!['animals', 'facilities', 'bag', 'shop', 'market', 'tasks', 'friends', 'illustrated', 'activities', 'cans', 'overview', 'mall'].includes(view))
         throw error('INVALID_ARGUMENT', '未知牧场页面');
     if (!isUnlocked())
         return { unlocked: false, sceneId: 2, reason: '牧场尚未解锁，请先在游戏中完成开启条件' };
@@ -209,6 +240,8 @@ async function getState(view = 'animals', shopId, hostGid) {
         const raw = await loadRaw(cells);
         const state = snapshot(raw);
         state.pendingOperations = require('./operation-state').forCurrentAccount().pending().map(pendingOperationView);
+        if (view === 'overview')
+            state.career = await ranchCareer(getUserState().gid);
         if (view === 'bag')
             state.bag = inventory(raw);
         if (view === 'shop')
@@ -217,6 +250,8 @@ async function getState(view = 'animals', shopId, hostGid) {
             state.market = await market(raw);
         if (view === 'cans')
             state.canShop = await canCatalog(raw, Number(shopId ?? 6));
+        if (view === 'mall')
+            state.mall = await ranchMallCatalog(raw, Number(shopId ?? 6));
         if (view === 'tasks') {
             state.tasks = taskList(await rpc('tasks', { global_scene_id: 2 }));
             // 每日首次分享状态随任务和活动页面返回。
@@ -232,10 +267,15 @@ async function getState(view = 'animals', shopId, hostGid) {
                 startTime: Number(group.activity.begin_time) * 1000, endTime: Number(group.activity.end_time) * 1000 }));
         }
         if (view === 'friends') {
-            if (hostGid !== undefined)
+            if (hostGid !== undefined) {
+                const grass = balance(raw.bag, 7001);
                 state.friendRanch = await require('./friends').getFriend(hostGid);
-            else
-                state.friends = (await (0, friend_roster_1.getRanchFriendList)()).filter(friend => !isFarmOnlyFriend(friend.gid)).map(friend => ({ ...friend, gid: String(friend.gid) }));
+                state.friendRanch.grassAvailable = (BigInt(grass.total) - BigInt(grass.locked)).toString();
+            }
+            else {
+                const blacklist = new Set(require('../../models/store').getRanchFriendBlacklist());
+                state.friends = (await (0, friend_roster_1.getRanchFriendList)(undefined, true)).filter(friend => !isFarmOnlyFriend(friend.gid)).map(friend => ({ ...friend, gid: String(friend.gid), blacklisted: blacklist.has(friend.gid) }));
+            }
         }
         return state;
     });
@@ -251,4 +291,4 @@ async function resourceBalances(keys) {
         return keys.map(key => ({ ...balance(raw.bag, Number(key.slice(5))), name: itemDto({ id: key.slice(5), count: 0 }).name, source: 'ranch-bag', asOfMs: Date.now() }));
     });
 }
-module.exports = { getState, loadRaw, shedAwaitingActivation, snapshot, balance, bagItems, inventory, salePrices, taskList, catalog, market, readMarketRotation, canCatalog, resourceBalance, isRanchResource, resourceBalances, animalDto };
+module.exports = { getState, loadBag, loadRaw, isPendingShed, shedAwaitingActivation, snapshot, balance, bagItems, inventory, salePrices, taskList, catalog, market, readMarketRotation, canCatalog, ranchMallCatalog, canLockRanchItem, ranchCareer, resourceBalance, isRanchResource, resourceBalances, animalDto };

@@ -50,7 +50,7 @@ function patrolHarness(source, _cached) {
     let fetched = 0;
     let timeReads = 0;
     const service = load('../src/modern/services/ranch/automation.js', {
-        '../../models/store': { getAutomation: () => ({ ranch_friend_steal: true, ranch_check_minutes: 5 }), getFriendBlacklist: () => [] },
+        '../../models/store': { getAutomation: () => ({ ranch_friend_steal: true, ranch_check_minutes: 5 }), getRanchFriendBlacklist: () => [] },
         './transport': { isUnlocked: () => true, inScene: run => run({ facilities: [] }) },
         './state': {
             loadRaw: async () => ({ cells: { facilities: [] }, bag: {} }),
@@ -120,7 +120,7 @@ test('a real player named 小果 remains visitable in the ranch', async () => {
             inScene: run => run(),
             rpc: async route => {
                 calls.push(route);
-                if (route === 'enterFriend') return { basic: { gid, name: '小果', big_farm_level: 1 }, homestead_cells: {} };
+                if (route === 'enterFriend') return { basic: { gid, name: '小果', big_farm_level: 1 }, homestead_cells: { facilities: [] } };
                 if (route === 'animals') return { ranches: [] };
                 if (route === 'opTimes') return { ops: [11009, 11003, 11008].map(op_id => ({ op_id, remaining_times: 0 })) };
                 assert.equal(route, 'leaveFriend');
@@ -128,7 +128,7 @@ test('a real player named 小果 remains visitable in the ranch', async () => {
             },
         },
         '../../utils/network': { getUserState: () => ({ gid: 99999 }), getWs: () => socket },
-        './state': {},
+        './state': { ranchCareer: async () => null },
     });
     const result = await service.getFriend(gid);
     assert.equal(result.gid, gid);

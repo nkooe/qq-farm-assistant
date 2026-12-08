@@ -7,7 +7,7 @@ const {
   getFriendBlacklist,
   removeFriendFromCache,
 } = require('../models/store');
-const { sendMsgAsync, getGatewayLoad } = require('../utils/network');
+const { sendMsgAsync, getGatewayLoad, getUserState, networkEvents } = require('../utils/network');
 const { isGatewayYieldError, isGatewayHealthyForBusiness, GatewayBusyError } = require('../utils/request-queue');
 const { types } = require('../utils/proto');
 const { toLong, toNum, log, logWarn, randomDelay, isTransientNetworkError } = require('../utils/utils');
@@ -29,6 +29,12 @@ const DOG_NAMES = {
 // ===== State =====
 let hasInitializedFromVisitors = false;
 const invalidKnownFriendGidCooldownUntil = new Map();
+const missingSummaries = new Map();
+let summaryGeneration = 0;
+networkEvents.on('disconnect', resetSummarySession);
+function resetSummarySession() { summaryGeneration++; missingSummaries.clear(); }
+function canScanFriend(gid) { return !missingSummaries.has(Number(gid)) && !getInvalidKnownFriendGidSet().has(Number(gid)); }
+function hasDueFriendSummary() { return [...missingSummaries.values()].some(entry => !entry.checking && entry.retryAt <= Date.now()); }
 
 // ===== Dog Name =====
 function getDogName(dogId) {
@@ -191,13 +197,6 @@ function pruneInvalidKnownFriendGidCooldown(now = Date.now()) {
   }
 }
 
-/** Clear invalid marks for specific GIDs. */
-function clearInvalidKnownFriendGidMarks(gids) {
-  for (const gid of normalizeFriendGids(gids)) {
-    invalidKnownFriendGidCooldownUntil.delete(gid);
-  }
-}
-
 /** Mark a friend GID as invalid with a cooldown period. */
 function markKnownFriendGidInvalid(gid, now = Date.now()) {
   const numericGid = toNum(gid);
@@ -256,10 +255,9 @@ function syncKnownFriendGidsFromFriends(friends) {
   );
   if (newGids.length === 0) return [];
 
-  clearInvalidKnownFriendGidMarks(newGids);
-
   const currentGids = normalizeFriendGids(getKnownFriendGids());
-  const mergedGids = normalizeFriendGids([...currentGids, ...newGids]);
+  const self = toNum(getUserState().gid); const invalid = getInvalidKnownFriendGidSet();
+  const mergedGids = normalizeFriendGids([...currentGids, ...newGids]).filter(gid => gid !== self && !invalid.has(gid));
 
   // No change
   if (mergedGids.length === currentGids.length &&
@@ -283,12 +281,11 @@ function syncKnownFriendGidsFromFriends(friends) {
  */
 function getEffectiveKnownQqFriendGids() {
   const gids = normalizeFriendGids(getKnownFriendGids());
-  clearInvalidKnownFriendGidMarks(gids);
   const accountId = process.env.FARM_ACCOUNT_ID || '';
   const invalidSet = getInvalidKnownFriendGidSet();
   const blacklist = new Set(getFriendBlacklist(accountId));
   return normalizeFriendGids(gids).filter(
-    gid => !invalidSet.has(gid) && !blacklist.has(gid)
+    gid => gid !== toNum(getUserState().gid) && !invalidSet.has(gid) && !blacklist.has(gid)
   );
 }
 
@@ -418,26 +415,23 @@ function isEnterFarmBannedError(err) {
 
 /** Extract the RPC error code from an error message. */
 function parseRpcErrorCode(err) {
+  if (Number.isSafeInteger(Number(err?.code)) && Number(err.code) > 0) return Number(err.code);
   const msg = String((err && err.message) || err || '');
   const match = msg.match(/code=(\d+)/i);
   return match ? Number.parseInt(match[1], 10) || 0 : 0;
 }
 
 /** Check if the error is due to an invalid friend relationship. */
-function isInvalidFriendAccessError(err) {
-  const msg = String((err && err.message) || err || '');
+function isInvalidFriendAccessError(err, entered = false) {
+  const msg = String(err?.errorMessage || err?.message || err || '');
   if (!msg || isEnterFarmBannedError(err) || isTransientNetworkError(err)) return false;
 
   const code = parseRpcErrorCode(err);
-  // 【2026-08-07 修复】错误码硬匹配：VisitService.Enter 返回 code=1002002「不是好友无法拜访」，
-  // 中文消息不含关键词（无效/不存在/not friend 等），原关键词匹配会漏判 → 被删好友残留。
+  if (!code) return false;
+  if (code === 1001048 || /不是(?:你的)?好友|非好友|好友关系不存在|not (?:a |your )?friends?\b/i.test(msg)) return true;
+  if (entered) return false;
   if (code === 1002002) return true;
-
-  const lower = msg.toLowerCase();
-  const matched = ['无效', '不存在', '删除', '关系', 'not found', 'invalid', 'not friend', 'friend']
-    .some(kw => lower.includes(kw.toLowerCase()));
-
-  return matched && code > 0;
+  return /(?:好友|玩家|用户|农场|GID)(?:已被删除|已删除|不存在|无效)|无效的?(?:好友|GID)|(?:friend|user|farm) not found|invalid (?:friend|gid)/i.test(msg);
 }
 
 /** Add a friend to the blacklist via IPC to master process. */
@@ -512,18 +506,24 @@ async function fetchAllFriendsForScene(sceneId, priority = 'normal') {
 }
 
 /** Fetch QQ friends by batch-requesting known GIDs via GetGameFriends. */
-async function fetchQqFriendsByKnownGids() {
+async function fetchQqFriendsByKnownGids(force = false) {
   if (!types.GetGameFriendsRequest || !types.GetAllFriendsReply) {
     throw new Error('GetGameFriends 接口类型未加载');
   }
 
-  const gids = getEffectiveKnownQqFriendGids();
-  if (gids.length === 0) return [];
+  const known = getEffectiveKnownQqFriendGids();
+  if (force) missingSummaries.clear();
+  const generation = summaryGeneration;
+  for (const gid of missingSummaries.keys()) if (!known.includes(gid)) missingSummaries.delete(gid);
+  const gids = known.filter(gid => !missingSummaries.get(gid)?.checking && (missingSummaries.get(gid)?.retryAt ?? 0) <= Date.now());
 
   const allFriends = [];
   for (let i = 0; i < gids.length; i += QQ_FRIEND_LIST_BATCH_SIZE) {
     if (!isGatewayHealthyForBusiness(getGatewayLoad())) throw new GatewayBusyError('好友列表暂缓：网关繁忙');
     const batch = gids.slice(i, i + QQ_FRIEND_LIST_BATCH_SIZE);
+    if (generation !== summaryGeneration) throw new Error('请求已中断: 好友连接已变化');
+    const retries = new Map(batch.filter(gid => missingSummaries.has(gid)).map(gid => [gid, missingSummaries.get(gid)]));
+    for (const entry of retries.values()) entry.checking = true;
     const payload = types.GetGameFriendsRequest.encode(
       types.GetGameFriendsRequest.create({ gids: batch.map(g => toLong(g)), global_scene_id: 1 })
     ).finish();
@@ -535,7 +535,15 @@ async function fetchQqFriendsByKnownGids() {
         payload
       );
       const reply = types.GetAllFriendsReply.decode(body);
-      allFriends.push(...extractReplyFriends(reply));
+      if (generation !== summaryGeneration) throw new Error('请求已中断: 好友连接已变化');
+      const rows = extractReplyFriends(reply).filter(friend => batch.includes(toNum(friend.gid)));
+      allFriends.push(...rows);
+      const returned = new Set(rows.map(friend => toNum(friend.gid)));
+      for (const gid of batch) {
+        if (returned.has(gid)) missingSummaries.delete(gid);
+        else if (retries.has(gid)) retries.get(gid).retryAt = Infinity;
+        else missingSummaries.set(gid, { retryAt: Date.now() + 30 * 60_000, checking: false });
+      }
     } catch (err) {
       if (isGatewayYieldError(err) || err.stage === 'pending' || !isGatewayHealthyForBusiness(getGatewayLoad())) throw err;
       logWarn('好友',
@@ -549,6 +557,8 @@ async function fetchQqFriendsByKnownGids() {
         }
       );
       throw err;
+    } finally {
+      for (const entry of retries.values()) entry.checking = false;
     }
 
     if (i + QQ_FRIEND_LIST_BATCH_SIZE < gids.length) {
@@ -556,7 +566,7 @@ async function fetchQqFriendsByKnownGids() {
     }
   }
 
-  return dedupeFriendsByGid(allFriends);
+  return { friends: dedupeFriendsByGid(allFriends), partial: allFriends.length < known.length };
 }
 
 async function getAllFriendsInternal(_forceRefresh = false) {
@@ -565,9 +575,9 @@ async function getAllFriendsInternal(_forceRefresh = false) {
   if (isQQ) {
     await syncKnownFriendGidsFromRecentVisitorsOnce();
 
-    const friends = await fetchQqFriendsByKnownGids();
+    const { friends, partial } = await fetchQqFriendsByKnownGids(_forceRefresh);
     syncKnownFriendGidsFromFriends(friends);
-    return buildFriendReply(friends);
+    return { ...buildFriendReply(friends), partial };
   }
 
   // WeChat platform: direct GetAll
@@ -790,10 +800,12 @@ function inFriendQuietHours(now = new Date()) {
 /** Clear all cooldown marks for invalid friend GIDs. */
 function clearAllInvalidKnownFriendGidCooldown() {
   invalidKnownFriendGidCooldownUntil.clear();
+  resetSummarySession();
 }
 
 // ===== Exports =====
 module.exports = {
+  canScanFriend, hasDueFriendSummary,
   QQ_FRIEND_LIST_BATCH_SIZE, fetchFriendsByGids, fetchAllFriendsForScene,
   getInvalidKnownFriendGidSet,
   DOG_NAMES,

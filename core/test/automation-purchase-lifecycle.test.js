@@ -8,7 +8,7 @@ const { EventEmitter } = require('node:events');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function load(filename, mocks, globals = {}) {
-  const file = path.resolve(__dirname, filename), localRequire = createRequire(file);
+  const file = path.resolve(__dirname, filename); const localRequire = createRequire(file);
   const context = { module: { exports: {} }, setInterval, clearInterval, AbortController, ...globals,
     require: name => Object.hasOwn(mocks, name) ? mocks[name] : localRequire(name) };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
@@ -21,7 +21,7 @@ test('saving fertilizer switches and interval refreshes its timer without restar
     './farm-scheduler': { startFertilizerBuyCheckTimer() {}, stopFertilizerBuyCheckTimer() {},
       refreshFertilizerBuyCheckTimer: () => changes.push('refresh') },
     './mystery-scheduler': { startMysteryAutoBuyTimer() {}, stopMysteryAutoBuyTimer() {} },
-    '../utils/network': { networkEvents: new EventEmitter() },
+    '../utils/network': { networkEvents: new EventEmitter(), isConnected: () => false },
   });
   t.after(() => api.stopFarmCheckLoop());
   api.startFarmCheckLoop({ externalScheduler: true });
@@ -51,7 +51,7 @@ test('stopping mystery automation during its lookup prevents a late purchase', a
 });
 
 test('mystery purchase rechecks currency configuration after lookup and blocks overlapping cycles', async t => {
-  let finish, enabled = true, currencies = [1001], reads = 0; const buys = [];
+  let finish; const enabled = true; let currencies = [1001]; let reads = 0; const buys = [];
   const api = load('../src/services/mystery-scheduler.js', {
     '../models/store': { isMysteryAutoBuyOn: () => enabled, getMysteryAutoBuyCurrencies: () => currencies },
     './mystery-shop': { getActiveMysteryShop: () => { reads++; return new Promise(resolve => { finish = resolve; }); },
@@ -72,7 +72,7 @@ test('mystery purchase rechecks currency configuration after lookup and blocks o
 test('fertilizer timer follows current switches and interval and never overlaps its previous check', async t => {
   const { createScheduler } = require('../src/services/scheduler');
   const scheduler = createScheduler('farm_fertilizer_buy');
-  let enabled = false, interval = 1, calls = 0, finish, signal;
+  let enabled = false; let interval = 1; let calls = 0; let finish; let signal;
   const api = load('../src/services/farm-scheduler.js', {
     '../models/store': { isAutomationOn: key => enabled && key === 'fertilizer_buy_normal',
       getFertilizerBuyCheckIntervalMinutes: () => interval,

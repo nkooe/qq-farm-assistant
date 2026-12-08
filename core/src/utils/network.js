@@ -456,10 +456,22 @@ function handleNotify(msg) {
                     // 如果是自己的农场，触发事件
                     if (hostGid === userState.gid || hostGid === 0) {
                         require('../services/level-forecast').invalidateLandForecast();
-                        networkEvents.emit('landsChanged', lands);
+                        networkEvents.emit('landsChanged', lands, hostGid);
                     }
                 }
             } catch { }
+            return;
+        }
+
+        if (type === 'gamepb.homesteadpb.FacilitiesNotify') {
+            const notify = types.RanchFacilitiesNotify.decode(eventBody);
+            const hostGid = toNum(notify.host_gid);
+            if (hostGid > 0 && hostGid === userState.gid) networkEvents.emit('ranchFacilitiesChanged', notify.facilities);
+            return;
+        }
+        if (type.includes('IllustratedRewardRedDotNotifyV2')) {
+            const notify = require('../modern/utils/proto').types.IllustratedRewardRedDotNotifyV2.decode(eventBody);
+            networkEvents.emit('ranchBookReward', 'normal', notify.ranch_reward_available);
             return;
         }
 
@@ -480,7 +492,7 @@ function handleNotify(msg) {
                     const id = toNum(item.id);
                     const count = toNum(item.count);
                     const delta = toNum(itemChg.delta);
-
+                    
                     // 仅使用 ID=1101 作为经验值标准
                     if (id === 1101) {
                         // 优先使用总量；若仅有 delta 也可累加
@@ -621,7 +633,7 @@ function handleNotify(msg) {
                     networkEvents.emit('taskInfoNotify', notify.task_info, { globalSceneId: userState.globalSceneId });
                 }
             } catch { }
-
+            
         }
 
         // 其他未处理的推送类型 (调试用)

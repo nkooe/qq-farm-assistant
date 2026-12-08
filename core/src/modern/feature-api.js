@@ -10,7 +10,7 @@ const groups = {
     'getPetDiaryFriend', 'operatePetDiary', 'lightWeatherResearch', 'buyWeatherBottle', 'collectWeatherBottle',
     'summonWeatherRain', 'exchangeWeatherCollectorBottle', 'scanWeatherFriends', 'useWeatherCollectorBottle',
     'useWeatherSummonBottle', 'useWeatherFrogBottle', 'useWeatherCloudBottle', 'advanceWeatherResearch'],
-  'ranch': ['getRanchState', 'prepareRanchAction', 'operateRanch'],
+  'ranch': ['getRanchState', 'prepareRanchAction', 'operateRanch', 'clearRanchIllustratedNew'],
   'muge-activity': ['getMugeActivity', 'operateMugeActivity'],
   'solar-calendar': ['getSolarCalendar', 'operateSolarCalendar'],
   'milk-tea': ['getMilkTeaActivity', 'operateMilkTeaActivity'],

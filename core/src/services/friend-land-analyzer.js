@@ -283,7 +283,7 @@ let friendsListCacheAt = 0;
  */
 async function getFriendsList(forceRefresh = false) {
   try {
-    if (!forceRefresh && friendsListCache && (Date.now() - friendsListCacheAt) < FRIENDS_LIST_CACHE_TTL_MS) {
+    if (!forceRefresh && !require('./friend-api').hasDueFriendSummary() && friendsListCache && (Date.now() - friendsListCacheAt) < FRIENDS_LIST_CACHE_TTL_MS) {
       return decoratePetInfo(friendsListCache);
     }
 
@@ -342,12 +342,16 @@ async function getFriendsList(forceRefresh = false) {
         return (a.gid || 0) - (b.gid || 0);
       });
 
+    if (allFriendsReply.partial && friendsListCache) {
+      const returned = new Set(friends.map(friend => friend.gid));
+      friends.push(...friendsListCache.filter(friend => !returned.has(friend.gid)).map(friend => ({ ...friend, summaryKnown: false, plant: null })));
+    }
     friendsListCache = friends;
     friendsListCacheAt = Date.now();
 
     const cachedDogCount = dogInfoCache ? Object.keys(dogInfoCache).length : 0;
     log('好友',
-      `获取好友列表成功，共 ${friends.length} 位好友${
+      `获取好友列表成功，共 ${friends.length} 位好友${ 
         cachedDogCount > 0 ? `，已从缓存加载 ${cachedDogCount} 个狗信息` : ''}`,
       {
         module: 'friend',

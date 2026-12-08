@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const lock = require('../src/services/automation-lock');
 
 function load(relative, mocks) {
-  const filename = path.resolve(__dirname, relative), local = createRequire(filename);
+  const filename = path.resolve(__dirname, relative); const local = createRequire(filename);
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     module, exports: module.exports, process, Buffer, AbortController, setTimeout, clearTimeout,
@@ -58,7 +58,7 @@ test('large QQ friend lookup aborts the remaining batches when the gateway yield
     '../config/config': { CONFIG: { platform: 'qq' } },
     '../models/store': { getKnownFriendGids: () => gids, getFriendBlacklist: () => [] },
     '../utils/utils': { toNum: Number, toLong: Number, log() {}, logWarn() {}, randomDelay: async () => {} },
-    '../utils/network': { getGatewayLoad: () => ({ oldestPendingAgeMs: 0 }), sendMsgAsync: async () => {
+    '../utils/network': { getUserState: () => ({ gid: 999 }), networkEvents: new (require('node:events').EventEmitter)(), getGatewayLoad: () => ({ oldestPendingAgeMs: 0 }), sendMsgAsync: async () => {
       if (++requests === 2) throw Object.assign(new Error('request timeout (stage=pending)'), { stage: 'pending' });
       return { body: proto.types.GetAllFriendsReply.encode({ game_friends: [{ gid: 1 }] }).finish() };
     } },
@@ -83,7 +83,7 @@ test('ranch patrol yields to a farm deadline before switching scenes', async () 
 
 test('ranch scene restores after a failed operation and invalidates an unconfirmed restore', async () => {
   for (const mode of ['success', 'write-error', 'restore-error', 'disconnected']) {
-    const calls = [], socket = {};
+    const calls = []; const socket = {};
     let ws = socket;
     const network = {
       getUserState: () => ({ globalSceneId: 1, unlockedSceneIds: [1, 2] }), getWs: () => ws,
@@ -167,7 +167,7 @@ test('ranch requests rejected before send or by the matching gateway error relea
 
 test('farm growth progress is confirmed and reread before claiming, ranch tasks never leak into farm claims', async () => {
   const proto = require('../src/utils/proto'); await proto.loadProto();
-  const events = [], timers = new Map(), networkEvents = new EventEmitter();
+  const events = []; const timers = new Map(); const networkEvents = new EventEmitter();
   let reported = false;
   const growth = { id: 1, task_type: 1, cond_type: 15, is_unlocked: true, total_progress: 1 };
   const ranch = { id: 2, task_type: 4, is_unlocked: true, total_progress: 1, progress: 1 };

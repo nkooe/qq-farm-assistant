@@ -47,3 +47,9 @@ message ItemRanchProduct {
     int64 price_rate = 5;
     int64 base_point = 6;
 }
+
+message BuffEffect {
+  int64 attr_id = 1;
+  int64 attr_value = 2;
+  int64 extra_info = 3;
+}

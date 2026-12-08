@@ -304,7 +304,7 @@ test('shed activation uses the server instance and verifies the resulting facili
   assert.ok(proto.types.RanchActivateFacilityRequest && proto.types.RanchActivateFacilityReply);
   for (const mismatch of [null, { state: 3 }, { module_type: 6 }, { facility_id: 6002002 }, { instance_id: 99 }, { ranch: null }]) {
     const facility = { instance_id: 42, module_type: 7, facility_id: 6002001, state: 3 };
-    const raw = { cells: { facilities: [facility] }, bag: {} };
+    const raw = { cells: { facilities: [facility] }, bag: { physical_items: [], virtual_items: [{ id: 1102, count: require('../src/modern/gameConfig/ranch/BigFarmLevel.json').find(row => row.level === 21).exp }] } };
     const writes = [];
     const service = load('../src/modern/services/ranch/actions.js', {
       './state': { loadRaw: async () => raw, snapshot: () => ({}), shedAwaitingActivation },
@@ -327,10 +327,10 @@ test('shed activation uses the server instance and verifies the resulting facili
 test('automatic ranch upgrades activate a newly available shed before continuing the patrol', async () => {
   const { shedAwaitingActivation } = require('../src/modern/services/ranch/state');
   const facility = { instance_id: 42, module_type: 7, facility_id: 6002001, state: 3 };
-  const raw = { cells: { facilities: [facility] }, bag: {} };
+  const raw = { cells: { facilities: [facility] }, bag: { physical_items: [], virtual_items: [{ id: 1102, count: require('../src/modern/gameConfig/ranch/BigFarmLevel.json').find(row => row.level === 21).exp }] } };
   const actions = [];
   const service = load('../src/modern/services/ranch/automation.js', {
-    '../../models/store': { getAutomation: () => ({ ranch_upgrade: true, ranch_check_minutes: 5 }) },
+    '../../models/store': { getAutomation: () => ({ ranch_activate_shed: true, ranch_check_minutes: 5 }) },
     '../../utils/utils': { getServerTimeSec, log: (_tag, _text, meta) => assert.notEqual(meta.result, 'error') },
     './transport': { isUnlocked: () => true, inScene: run => run(raw.cells) },
     './state': { shedAwaitingActivation, loadRaw: async () => raw, snapshot: () => ({ facilities: [], serverTime: Date.now() }) },

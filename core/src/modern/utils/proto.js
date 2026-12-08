@@ -237,6 +237,7 @@ async function loadProto() {
     types.FarmSocialEventsNotify = root.lookupType('gamepb.plantpb.FarmSocialEventsNotify');
     types.BasicNotify = root.lookupType('gamepb.userpb.BasicNotify');
     types.KickoutNotify = root.lookupType('gatepb.KickoutNotify');
+    types.IllustratedRewardRedDotNotifyV2 = root.lookupType('gamepb.illustratedpb.IllustratedRewardRedDotNotifyV2');
     types.FriendApplicationReceivedNotify = root.lookupType('gamepb.friendpb.FriendApplicationReceivedNotify');
     types.FriendAddedNotify = root.lookupType('gamepb.friendpb.FriendAddedNotify');
     types.InteractRecordsRequest = root.lookupType('gamepb.interactpb.InteractRecordsRequest');

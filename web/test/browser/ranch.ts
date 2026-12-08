@@ -1,3 +1,4 @@
+/* eslint-disable antfu/no-top-level-await -- Await router setup in the browser fixture before mounting. */
 import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -12,8 +13,10 @@ import '../../src/style.css'
 
 const pinia = createPinia().use(userIsolationPlugin)
 const router = createRouter({ history: createMemoryHistory(), routes: [
-  ...['', '/personal', '/mall', '/strategy'].map(section => ({
-    path: `/ranch${section}`, component: { render: () => null }, meta: { ranchSection: section.slice(1) },
+  ...['', '/personal', '/mall', '/strategy', '/friends'].map(section => ({
+    path: `/ranch${section}`,
+    component: { render: () => null },
+    meta: { ranchSection: section.slice(1) },
   })),
 ] })
 const app = createApp(RanchFixture).use(pinia).use(router)

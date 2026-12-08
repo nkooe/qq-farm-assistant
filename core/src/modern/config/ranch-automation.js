@@ -1,12 +1,15 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.RANCH_ANIMAL_OPTIONS = exports.RANCH_SWITCH_KEYS = exports.RANCH_AUTOMATION_DEFAULTS = void 0;
+exports.RANCH_MARKET_SWITCH_KEYS = exports.RANCH_MARKET_SWITCH_BY_CURRENCY = exports.RANCH_ANIMAL_OPTIONS = exports.RANCH_SWITCH_KEYS = exports.RANCH_AUTOMATION_DEFAULTS = exports.RANCH_NEAR_HARVEST_MS = void 0;
 exports.normalizeRanchSetting = normalizeRanchSetting;
 const ranch_animals_1 = require("./ranch-animals");
+const RANCH_FEED_STAGES = ['any', 'longest', 'to_production', 'near_harvest'];
+exports.RANCH_NEAR_HARVEST_MS = 10 * 60_000;
 exports.RANCH_AUTOMATION_DEFAULTS = {
     ranch_harvest: true,
     ranch_produce: true,
     ranch_buy: true,
+    ranch_activate_shed: true,
     ranch_upgrade: true,
     ranch_sell: true,
     ranch_market_organic_poop: true,
@@ -16,10 +19,13 @@ exports.RANCH_AUTOMATION_DEFAULTS = {
     ranch_grass_threshold_percent: 20,
     ranch_fill_cans: true,
     ranch_feed_normal: true,
+    ranch_feed_normal_stage: 'longest',
     ranch_feed_organic: true,
+    ranch_feed_organic_stage: 'near_harvest',
     ranch_clean: true,
     ranch_stroke: true,
     ranch_friend_steal: true,
+    ranch_friend_produce: false,
     ranch_friend_clean: true,
     ranch_friend_mosquito: true,
     ranch_task: true,
@@ -39,6 +45,12 @@ exports.RANCH_MARKET_SWITCH_KEYS = ['ranch_market_organic_poop', 'ranch_market_o
 exports.isRanchMarketEnabled = input => exports.RANCH_MARKET_SWITCH_KEYS.some(key => input[key] === true);
 exports.RANCH_ANIMAL_OPTIONS = [...ranch_animals_1.animalMap.values()].filter(animal => animal.enable_flag).map(animal => ({ value: animal.id, label: animal.name, kind: animal.husbandry_type }));
 function normalizeRanchSetting(key, value) {
+    if (key === 'ranch_feed_normal_stage' || key === 'ranch_feed_organic_stage') {
+        if (typeof value !== 'string' || !RANCH_FEED_STAGES.includes(value)) {
+            throw Object.assign(new Error('请选择有效的罐头使用时机'), { code: 'INVALID_CONFIG' });
+        }
+        return value;
+    }
     if (key === 'ranch_strategy' || key === 'ranch_bag_fallback') {
         const allowed = key === 'ranch_strategy' ? ['level', 'preferred', 'bag_priority'] : ['level', 'preferred'];
         if (!allowed.includes(String(value)))
@@ -79,3 +91,4 @@ function normalizeRanchSetting(key, value) {
         throw Object.assign(new Error('牧场开关必须为布尔值'), { code: 'INVALID_CONFIG' });
     return value;
 }
+exports.RANCH_MARKET_SWITCH_BY_CURRENCY = {7002: 'ranch_market_organic_poop', 1008: 'ranch_market_organic_pinecone'};

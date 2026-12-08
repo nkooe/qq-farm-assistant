@@ -6,25 +6,31 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseSwitch from '@/components/ui/BaseSwitch.vue'
+import { useUnsavedEditGuard } from '@/composables/useUnsavedEditGuard'
 import { useAccountStore } from '@/stores/account'
 import { useStatusStore } from '@/stores/status'
 import { useToastStore } from '@/stores/toast'
+import { useUserStore } from '@/stores/user'
 
 const accounts = useAccountStore()
 const status = useStatusStore()
 const toast = useToastStore()
+const user = useUserStore()
 const model = ref<Record<string, any>>({})
 const options = ref<Array<{ value: number, label: string, kind: string }>>([])
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const loadedId = ref('')
+const savedModel = ref('')
+useUnsavedEditGuard(computed(() => loadedId.value !== '' && JSON.stringify(model.value) !== savedModel.value))
 let generation = 0
 const ready = computed(() => !!accounts.currentAccountId && loadedId.value === accounts.currentAccountId)
 const switches = [
   ['ranch_harvest', '自动收获'],
   ['ranch_produce', '自动生产'],
   ['ranch_buy', '自动补栏（金券）'],
+  ['ranch_activate_shed', '自动开棚'],
   ['ranch_upgrade', '自动升级（金券）'],
   ['ranch_sell', '自动出售'],
   ['ranch_clean', '自动清理'],
@@ -39,11 +45,12 @@ const switches = [
   ['ranch_share', '每日分享'],
   ['ranch_daily_benefit', '每日福利'],
 ] as const
-const friendSwitches = [['ranch_friend_steal', '偷取产物'], ['ranch_friend_clean', '清理牧场'], ['ranch_stroke', '抚摸动物'], ['ranch_friend_mosquito', '放蚊子']] as const
+const friendSwitches = [['ranch_friend_steal', '偷取产物'], ['ranch_friend_produce', '帮忙生产'], ['ranch_friend_clean', '清理牧场'], ['ranch_stroke', '抚摸动物'], ['ranch_friend_mosquito', '放蚊子']] as const
 const strategies = [{ label: '按已解锁等级', value: 'level' }, { label: '指定动物', value: 'preferred' }, { label: '优先背包幼崽', value: 'bag_priority' }]
+const feedStages = [{ label: '随时使用', value: 'any' }, { label: '最长阶段', value: 'longest' }, { label: '进入生产期', value: 'to_production' }, { label: '收获前 10 分钟', value: 'near_harvest' }]
 const preferred = computed(() => model.value.ranch_strategy === 'preferred' || (model.value.ranch_strategy === 'bag_priority' && model.value.ranch_bag_fallback === 'preferred'))
 
-watch(() => accounts.currentAccountId, async (id) => {
+watch([() => accounts.currentAccountId, () => user.userId, () => user.token], async ([id]) => {
   const version = ++generation
   model.value = {}
   loadedId.value = ''
@@ -62,6 +69,7 @@ watch(() => accounts.currentAccountId, async (id) => {
     if (!settings.data?.ok || !animals.data?.ok)
       throw new Error(settings.data?.error || animals.data?.error || '读取失败')
     model.value = Object.fromEntries(Object.entries(settings.data.data.automation).filter(([key]) => key.startsWith('ranch_')))
+    savedModel.value = JSON.stringify(model.value)
     options.value = animals.data.data
     loadedId.value = id
   }
@@ -90,6 +98,7 @@ async function save() {
       throw new Error(response.data?.error || '保存失败')
     if (response.data.data?.unconfirmed)
       throw new Error('已保存，等待账号应用')
+    savedModel.value = JSON.stringify(model.value)
     toast.success('已保存')
   }
   catch (cause) {
@@ -124,6 +133,8 @@ async function save() {
             <BaseSelect v-model="model.ranch_shed_animal" label="棚 · 指定动物" :options="[{ value: 0, label: '不购买' }, ...options.filter(a => a.kind === '棚')]" />
           </template>
           <BaseInput v-model.number="model.ranch_grass_threshold_percent" label="牧草低于（%）时补满" type="number" min="1" max="100" step="1" />
+          <BaseSelect v-model="model.ranch_feed_normal_stage" label="普通罐头时机" :options="feedStages" :disabled="saving || !model.ranch_feed_normal" />
+          <BaseSelect v-model="model.ranch_feed_organic_stage" label="有机罐头时机" :options="feedStages" :disabled="saving || !model.ranch_feed_organic" />
           <BaseInput v-model.number="model.ranch_check_minutes" label="巡查间隔（分钟）" type="number" min="1" max="60" step="1" />
         </div>
         <RanchCubPriority v-if="model.ranch_strategy === 'bag_priority'" v-model="model" class="mt-4" :account-id="accounts.currentAccountId" :connected="status.currentStatusReady && !!status.status?.connection?.connected" />

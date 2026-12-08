@@ -251,13 +251,32 @@ function registerAdminFriendRoutes({
       const codeMatch = message.match(/code=(\d+)/);
       const code = codeMatch ? Number(codeMatch[1]) : 0;
       // 提取纯净的游戏错误文案（去掉 "服务名.方法名 错误: code=xxx " 前缀）
-      const cleanMatch = message.match(/code=\d+\s*(.*)$/);
-      const cleanError = cleanMatch && cleanMatch[1] ? cleanMatch[1].trim() : message;
+      const cleanError = codeMatch ? message.slice(codeMatch.index + codeMatch[0].length).trim() || message : message;
       if (code > 0) {
         return res.json({ ok: false, code, error: cleanError, rawError: message });
       }
       sendProviderError(res, error);
     }
+  });
+
+  app.get('/api/ranch-friend-blacklist', (req, res) => {
+    const accountId = getAccountOrRespond(req, res, access);
+    if (!accountId) return;
+    res.json({ ok: true, data: { gids: store.getRanchFriendBlacklist(accountId) } });
+  });
+  app.post('/api/ranch-friend-blacklist/toggle', async (req, res) => {
+    const accountId = getAccountOrRespond(req, res, access);
+    if (!accountId) return;
+    const { gid, blacklisted } = req.body || {};
+    if (!Number.isSafeInteger(gid) || gid <= 0 || typeof blacklisted !== 'boolean')
+      return res.status(400).json({ ok: false, error: '请选择有效好友和黑名单状态' });
+    try {
+      const current = store.getRanchFriendBlacklist(accountId);
+      const next = blacklisted ? [...new Set([...current, gid])] : current.filter(value => value !== gid);
+      const gids = store.setRanchFriendBlacklist(accountId, next);
+      await provider.broadcastConfig(accountId);
+      return res.json({ ok: true, data: { gids, blacklisted } });
+    } catch (error) { return sendProviderError(res, error); }
   });
 
   app.get("/api/friend-blacklist", async (req, res) => {

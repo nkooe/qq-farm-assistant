@@ -98,7 +98,17 @@ function closeDropdown(e: PointerEvent) {
 }
 
 function revealActive() {
-  menuRef.value?.querySelector<HTMLElement>(`[data-option-index="${activeIndex.value}"]`)?.scrollIntoView({ block: 'nearest' })
+  const menu = menuRef.value
+  const option = menu?.querySelector<HTMLElement>(`[data-option-index="${activeIndex.value}"]`)
+  if (!menu || !option)
+    return
+  // 只滚动选项容器，避免 scrollIntoView 移动整页后触发关闭菜单。
+  const top = option.offsetTop
+  const bottom = top + option.offsetHeight
+  if (top < menu.scrollTop)
+    menu.scrollTop = top
+  else if (bottom > menu.scrollTop + menu.clientHeight)
+    menu.scrollTop = bottom - menu.clientHeight
 }
 
 async function handleKeydown(event: KeyboardEvent) {
@@ -136,8 +146,14 @@ async function handleKeydown(event: KeyboardEvent) {
 }
 
 function onScroll(event: Event) {
-  if (isOpen.value && !menuRef.value?.contains(event.target as Node))
+  if (!isOpen.value || menuRef.value?.contains(event.target as Node))
+    return
+  const rect = triggerRef.value?.getBoundingClientRect()
+  if (!rect || rect.bottom < 0 || rect.top > window.innerHeight) {
     isOpen.value = false
+    return
+  }
+  updatePosition()
 }
 watch(() => props.disabled, (disabled) => {
   if (disabled)

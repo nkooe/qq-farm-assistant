@@ -79,7 +79,7 @@ test('ranch shop cannot buy with unknown or insufficient balances', async ({ pag
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('refresh during a ranch quote releases the buttons and discards the stale confirmation', async ({ page }) => {
+test('direct ranch cleanup locks controls until its receipt and never sends another write', async ({ page }) => {
   let release = () => {}
   const held = new Promise<void>((resolve) => {
     release = resolve
@@ -96,19 +96,16 @@ test('refresh during a ranch quote releases the buttons and discards the stale c
       facilities: [{ id: '10', name: '窝', ranch: { capacity: 2, animals: [], hazards: [{ id: '1' }], shelves: [] } }],
     } } })
   })
-  await page.route('**/api/ranch/clean/quote', async (route) => {
+  await page.route('**/api/ranch/clean', async (route) => {
     quotes++
     if (quotes === 1)
       await held
     await route.fulfill({ json: { ok: true, data: {
       action: 'clean',
-      label: '清理牧场',
+      status: 'confirmed',
       costs: [],
-      costItems: [],
       rewards: [],
-      count: 1,
-      expected: { signature: 'clean' },
-      skipped: false,
+      completed: 1,
     } } })
   })
   await page.goto('/test/browser/ranch.html')
@@ -116,13 +113,19 @@ test('refresh during a ranch quote releases the buttons and discards the stale c
   await expect(clean).toBeEnabled()
   await clean.click()
   await expect.poll(() => quotes).toBe(1)
-  await page.getByRole('button', { name: '刷新牧场', exact: true }).click()
+  await expect(clean).toBeDisabled()
+  await expect(page.getByRole('button', { name: '刷新牧场', exact: true })).toBeDisabled()
+  expect(quotes).toBe(1)
   release()
+  await expect(clean).toBeEnabled()
+  await page.getByRole('button', { name: '刷新牧场', exact: true }).click()
   await expect.poll(() => reads).toBe(2)
   await expect(clean).toBeEnabled()
   await expect(page.getByRole('button', { name: '确认', exact: true })).toHaveCount(0)
   await clean.click()
-  await expect(page.getByRole('button', { name: '确认', exact: true })).toBeVisible()
+  await expect.poll(() => quotes).toBe(2)
+  await expect(clean).toBeEnabled()
+  await expect(page.getByRole('button', { name: '确认', exact: true })).toHaveCount(0)
 })
 
 test('muge survey restart clears saved answers before continuing', async ({ page }) => {
@@ -204,4 +207,66 @@ test('Muge shows the selected account background scheduler status and clears it 
   await page.getByTestId('switch').click()
   await expect(scheduler).toContainText('等待账号连接')
   await expect(page.getByText('暂无奖励', { exact: false })).toHaveCount(0)
+})
+
+test('ranch feeding stages, shed activation and friend production save to the selected account', async ({ page }) => {
+  const writes: any[] = []
+  await page.route('**/api/settings', route => route.fulfill({ json: { ok: true, data: { automation: {
+    ranch_strategy: 'level',
+    ranch_check_minutes: 5,
+    ranch_grass_threshold_percent: 20,
+    ranch_feed_normal: true,
+    ranch_feed_organic: true,
+    ranch_feed_normal_stage: 'longest',
+    ranch_feed_organic_stage: 'near_harvest',
+    ranch_activate_shed: true,
+    ranch_friend_produce: false,
+  } } } }))
+  await page.route('**/api/ranch/automation-options', route => route.fulfill({ json: { ok: true, data: [] } }))
+  await page.route('**/api/settings/save', async (route) => {
+    writes.push({ account: route.request().headers()['x-account-id'], ...route.request().postDataJSON() })
+    await route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/test/browser/ranch.html?page=strategy')
+  await page.getByRole('combobox', { name: '普通罐头时机' }).click()
+  await page.getByRole('option', { name: '进入生产期', exact: true }).click()
+  await page.getByRole('combobox', { name: '有机罐头时机' }).click()
+  await page.getByRole('option', { name: '随时使用', exact: true }).click()
+  await page.getByText('帮忙生产', { exact: true }).click()
+  await page.getByRole('button', { name: '保存策略' }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].account).toBe('1')
+  expect(writes[0].automation.ranch_feed_normal_stage).toBe('to_production')
+  expect(writes[0].automation.ranch_feed_organic_stage).toBe('any')
+  expect(writes[0].automation.ranch_friend_produce).toBe(true)
+  expect(writes[0].automation.ranch_activate_shed).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('late ranch blacklist responses cannot reveal the previous account blacklist', async ({ page }) => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/ranch?**', route => route.fulfill({ json: { ok: true, data: {
+    unlocked: true,
+    level: 1,
+    facilities: [],
+    friends: [],
+    currencies: [],
+    pendingOperations: [],
+  } } }))
+  await page.route('**/api/ranch-friend-blacklist', async (route) => {
+    const id = route.request().headers()['x-account-id']
+    if (id === '1')
+      await held
+    await route.fulfill({ json: { ok: true, data: { gids: id === '1' ? [111] : [222] } } })
+  })
+  await page.goto('/test/browser/ranch.html?page=friends')
+  await page.getByTestId('switch').click()
+  await page.getByRole('button', { name: '牧场黑名单', exact: true }).click()
+  await expect(page.getByText('GID:222', { exact: true })).toBeVisible()
+  release()
+  await expect(page.getByText('GID:111', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('GID:222', { exact: true })).toBeVisible()
 })

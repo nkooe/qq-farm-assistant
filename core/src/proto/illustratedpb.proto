@@ -48,4 +48,43 @@ message ClaimAllRewardsV2Reply {
     repeated corepb.Item bonus_items = 4;
 }
 
-message IllustratedRewardRedDotNotifyV2 {}
+message UnlockedFruitInfo {
+    int32 fruit_id = 1;
+    int32 progress = 2;
+    int32 progress_to_next_level = 3;
+    int32 total_progress_before = 4;
+    int32 total_progress_after = 5;
+    int32 level_before = 6;
+    int32 level_after = 7;
+}
+
+message IllustratedChangeNotifyV2 {
+    repeated UnlockedFruitInfo unlocked_fruits = 1;
+    int32 old_level = 2;
+    int32 new_level = 3;
+    int32 type = 4;
+    int32 old_progress = 5;
+    int32 current_progress = 6;
+    repeated corepb.BuffEffect buff_effects = 7;
+}
+
+message IllustratedRewardRedDotNotifyV2 {
+    bool normal_reward_available = 1;
+    bool premium_reward_available = 2;
+    bool ranch_reward_available = 3;
+}
+
+enum ClearNewScope {
+    CLEAR_NEW_SCOPE_UNKNOWN = 0;
+    CLEAR_NEW_SCOPE_ENTRY = 1;
+    CLEAR_NEW_SCOPE_GIANT = 2;
+}
+
+message ClearNewUnlockedFruitsV2Request {
+    repeated int32 fruit_ids = 1;
+    ClearNewScope scope = 2;
+}
+
+message ClearNewUnlockedFruitsV2Reply {
+    repeated int32 cleared_fruit_ids = 1;
+}

@@ -1,6 +1,8 @@
 import { StorageSerializers, useStorage } from '@vueuse/core'
 import axios from 'axios'
+import { useAppUpdateStore } from '@/stores/app-update'
 import { useToastStore } from '@/stores/toast'
+import { isTransientNetworkError } from '@/utils/panel-update'
 
 const tokenRef = useStorage('admin_token', '')
 const accountIdRef = useStorage('current_account_id', '')
@@ -53,6 +55,7 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use((response) => {
   if (isStaleRequest(response.config as typeof response.config & RequestIdentity))
     throw new axios.CanceledError('用户会话已切换')
+  useAppUpdateStore().notifyBackendReachable()
   return response
 }, (error) => {
   if (isStaleRequest(error.config))
@@ -60,6 +63,10 @@ api.interceptors.response.use((response) => {
   if (axios.isCancel(error) || error?.code === 'ERR_CANCELED') {
     return Promise.reject(error)
   }
+  if (isTransientNetworkError(error))
+    useAppUpdateStore().notifyBackendUnavailable()
+  else if (error.response)
+    useAppUpdateStore().notifyBackendReachable()
 
   const toast = useToastStore()
 

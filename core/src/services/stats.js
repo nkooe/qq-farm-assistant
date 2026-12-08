@@ -53,6 +53,7 @@ const operations = {
   levelUp: 0,
   tongQiGift: 0
 };
+const ranchOperations = { harvest: 0, produce: 0, helpFarming: 0, steal: 0 };
 
 /** 同气连枝礼包计数 */
 let tongQiGiftCount = 0;
@@ -92,10 +93,11 @@ let saveTimer = null;
  * @param {string} opType - 操作类型（harvest/plant/steal 等）
  * @param {number} count - 次数，默认 1
  */
-function recordOperation(opType, count = 1) {
+function recordOperation(opType, count = 1, scene = 'farm') {
   checkAndResetDailyStats();
-  if (operations[opType] !== undefined) {
-    operations[opType] += count;
+  const target = scene === 'ranch' ? ranchOperations : scene === 'farm' ? operations : null;
+  if (target && Object.hasOwn(target, opType) && Number.isSafeInteger(count) && count > 0) {
+    target[opType] += count;
     scheduleSave();
   }
 }
@@ -124,6 +126,7 @@ function checkAndResetDailyStats() {
   if (currentDateKey && currentDateKey !== todayKey) {
     console.warn(`[统计] 检测到跨天，重置每日统计 (${currentDateKey} -> ${todayKey})`);
     Object.keys(operations).forEach(k => { operations[k] = 0; });
+    Object.keys(ranchOperations).forEach(k => { ranchOperations[k] = 0; });
     tongQiGiftCount = 0;
   }
   currentDateKey = todayKey;
@@ -141,12 +144,14 @@ function scheduleSave() {
 
 function doSave() {
   if (!currentAccountId) return;
+  checkAndResetDailyStats();
   const todayKey = getTodayKey();
   const ops = { ...operations };
   const init = { ...initialState };
   const data = {
     date: todayKey,
     operations: ops,
+    ranchOperations: { ...ranchOperations },
     tongQiGiftCount,
     initialState: init,
     savedAt: Date.now()
@@ -180,11 +185,14 @@ function initStats(gold, exp, coupon = 0) {
  * @param {number} coupon - 点券（默认 0）
  */
 function initStatsWithPersistence(accountId, gold, exp, coupon = 0) {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  if (currentAccountId && currentAccountId !== accountId) doSave();
   currentAccountId = accountId;
   const todayKey = getTodayKey();
   currentDateKey = todayKey;
   // 重置运行时状态
   Object.keys(operations).forEach(k => { operations[k] = 0; });
+  Object.keys(ranchOperations).forEach(k => { ranchOperations[k] = 0; });
   tongQiGiftCount = 0;
   lastState.gold = -1;
   lastState.exp = -1;
@@ -201,6 +209,10 @@ function initStatsWithPersistence(accountId, gold, exp, coupon = 0) {
   // 尝试恢复今日持久化数据
   const persisted = loadPersistedStats(accountId);
   if (persisted && persisted.date === todayKey) {
+    for (const key of Object.keys(ranchOperations)) {
+      const value = persisted.ranchOperations?.[key];
+      if (Number.isSafeInteger(value) && value >= 0) ranchOperations[key] = value;
+    }
     Object.keys(persisted.operations || {}).forEach(k => {
       if (operations[k] !== undefined) {
         operations[k] = Number(persisted.operations[k]) || 0;
@@ -330,6 +342,7 @@ function getStats(farmUser, userState, connected, limits) {
     uptime: process.uptime(),
     sessionElapsedSeconds: Math.max(0, (Date.now() - sessionStartedAt) / 1000),
     operations: ops,
+    ranchOperations: { ...ranchOperations },
     tongQiGiftCount,
     tongQiGiftLimit: null,
     sessionExpGained: session.expGained,

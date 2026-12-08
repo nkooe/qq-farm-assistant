@@ -1,7 +1,7 @@
 const EventEmitter = require('node:events');
 const { createModuleLogger } = require('../services/logger');
 const { getTodayKey, loadPersistedStats } = require('../services/stats');
-const { pad2, formatLocalDateTime24 } = require('../utils/utils');
+const { formatLocalDateTime24 } = require('../utils/utils');
 
 // ==================== 运行时状态工厂 ====================
 
@@ -137,6 +137,7 @@ function createRuntimeState(deps) {
     function buildDefaultStatus(accountId) {
         const aid = String(accountId || '');
         const ops = buildEmptyOperations();
+        const ranchOperations = { harvest: 0, produce: 0, helpFarming: 0, steal: 0 };
         let totalSteal = 0;
 
         if (aid) {
@@ -144,6 +145,10 @@ function createRuntimeState(deps) {
             const todayKey = getTodayKey();
             if (persisted) {
                 if (persisted.date === todayKey && persisted.operations) {
+                    for (const key of Object.keys(ranchOperations)) {
+                        const value = persisted.ranchOperations?.[key];
+                        if (Number.isSafeInteger(value) && value >= 0) ranchOperations[key] = value;
+                    }
                     for (const key of operationKeys) {
                         if (persisted.operations[key] !== undefined) {
                             ops[key] = Number(persisted.operations[key]) || 0;
@@ -161,6 +166,7 @@ function createRuntimeState(deps) {
             status: { name: '', level: 0, gold: 0, exp: 0, platform: 'qq' },
             uptime: 0,
             operations: ops,
+            ranchOperations,
             totalSteal,
             sessionExpGained: 0,
             sessionGoldGained: 0,
@@ -183,6 +189,7 @@ function createRuntimeState(deps) {
         const keywords = keyword ? keyword.split(/\s+/).filter(Boolean) : [];
         const tagFilter = String(filter.tag || '').trim();
         const moduleFilter = String(filter.module || '').trim();
+        const modules = new Set(moduleFilter.split(',').map(value => value.trim()).filter(Boolean));
         const eventFilter = String(filter.event || '').trim();
         const isWarn = filter.isWarn;
         const timeFrom = filter.timeFrom ? Date.parse(String(filter.timeFrom)) : Number.NaN;
@@ -195,14 +202,10 @@ function createRuntimeState(deps) {
 
             if (tagFilter && String(entry.tag || '') !== tagFilter) return false;
 
-            if (moduleFilter) {
+            if (modules.size) {
                 const entryModule = String((entry.meta || {}).module || '');
-                if (moduleFilter === 'system') {
-                    const isSystem = String(entry.tag || '') === '系统' || String(entry.tag || '') === '错误';
-                    if (entryModule !== 'system' && !isSystem) return false;
-                } else {
-                    if (entryModule !== moduleFilter) return false;
-                }
+                const isSystem = !entryModule && ['系统', '错误'].includes(String(entry.tag || ''));
+                if (!modules.has(entryModule) && !(modules.has('system') && isSystem)) return false;
             }
 
             if (eventFilter && String((entry.meta || {}).event || '') !== eventFilter) return false;

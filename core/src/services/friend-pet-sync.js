@@ -11,8 +11,8 @@ const TUNING = { startup: 90000, check: 600000, continuation: 180000, retry: 600
 // Each Worker owns one runner. Dependencies are injectable to verify stop/reconnect races locally.
 function createFriendPetSync(deps, tuning = {}) {
     const t = { ...TUNING, ...tuning };
-    let active = false, running = false, visiting = false, timer = null, controller = null;
-    let generation = 0, quota = 10, rampLocked = false, pacingDay = '', blockedUntil = 0;
+    let active = false; let running = false; let visiting = false; let timer = null; let controller = null;
+    let generation = 0; let quota = 10; let rampLocked = false; let pacingDay = ''; let blockedUntil = 0;
     const now = deps.now || Date.now;
     const pause = deps.pause || ((ms, signal) => delay(ms, undefined, { signal }));
     const valid = (token, signal) => active && generation === token && !signal.aborted;
@@ -24,13 +24,13 @@ function createFriendPetSync(deps, tuning = {}) {
         if (now() < blockedUntil) return { reason: 'cooldown' };
         if (pacingDay !== dateKey(now())) { pacingDay = dateKey(now()); quota = 10; rampLocked = false; }
         running = true;
-        let checked = 0, failed = 0;
+        let checked = 0; let failed = 0;
         try {
             if (!await deps.idle(signal)) return { reason: deferReason() };
             if (!valid(token, signal) || !canRun()) return { reason: 'stopped' };
             const friends = await deps.listFriends();
             if (!valid(token, signal)) return { reason: 'stopped' };
-            const seen = new Set(), targets = [];
+            const seen = new Set(); const targets = [];
             for (const friend of friends || []) {
                 const gid = toNum(friend.gid);
                 if (gid <= 0 || gid === deps.myGid() || seen.has(gid)) continue;
@@ -121,8 +121,8 @@ let runtime = null;
 let runtimeGuards = {};
 function getRuntime() {
     if (runtime) return runtime;
-    const net = require('../utils/network'), store = require('../models/store');
-    const api = require('./friend-api'), cache = require('./friend-pet-cache');
+    const net = require('../utils/network'); const store = require('../models/store');
+    const api = require('./friend-api'); const cache = require('./friend-pet-cache');
     const orchestrator = require('./friend-orchestrator');
     const { inFriendQuietHours } = api;
     runtime = createFriendPetSync({
@@ -135,7 +135,7 @@ function getRuntime() {
             const cached = analyzer.getFriendsListCache();
             return cached?.length ? cached : analyzer.getFriendsList(false, 'normal', true);
         }, { detached: true }),
-        excluded: gid => store.getFriendBlacklist(process.env.FARM_ACCOUNT_ID || '').map(Number).includes(gid) || api.getInvalidKnownFriendGidSet().has(gid),
+        excluded: gid => store.getFriendBlacklist(process.env.FARM_ACCOUNT_ID || '').map(Number).includes(gid) || !api.canScanFriend(gid),
         known: gid => cache.getState(gid) !== 'unknown',
         friendBusy: () => orchestrator.isCheckingFriendsRunning() || !!runtimeGuards.friendBusy?.(),
         enter: api.enterFriendFarm, leave: api.leaveFriendFarm, flush: cache.flushAll,

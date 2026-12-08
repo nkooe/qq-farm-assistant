@@ -457,6 +457,18 @@ function onRanchMarketVisitChanged(rotation) {
 function onRanchTaskInfo(_info, context) {
     if (context?.globalSceneId === 2) require('../modern/services/ranch/daily').markTasksChanged();
 }
+function onRanchBookReward(kind, available) {
+    if (ranchAutomation.noteBookReward(kind, available === true) && loginReady && getAutomation().ranch_illustrated) {
+        ranchDeferredUntil = 0;
+        if (unifiedSchedulerRunning) scheduleUnifiedNextTick();
+    }
+}
+function onRanchFacilitiesChanged(facilities) {
+    if (Array.isArray(facilities) && ranchAutomation.noteRanchFacilities(facilities) && loginReady) {
+        ranchDeferredUntil = 0;
+        if (unifiedSchedulerRunning) scheduleUnifiedNextTick();
+    }
+}
 
 
 async function runUnifiedTick() {
@@ -719,6 +731,8 @@ async function startBot(config) {
     networkEvents.on('kickout', onKickout);
     networkEvents.on('ranchMarketStockReady', wakeRanchMarket);
     networkEvents.on('ranchMarketVisitChanged', onRanchMarketVisitChanged);
+    networkEvents.on('ranchBookReward', onRanchBookReward);
+    networkEvents.on('ranchFacilitiesChanged', onRanchFacilitiesChanged);
     networkEvents.on('ranchUnlocked', wakeRanchMarket);
     networkEvents.on('taskInfoNotify', onRanchTaskInfo);
 
@@ -861,6 +875,8 @@ async function stopBot() {
     networkEvents.off('kickout', onKickout);
     networkEvents.off('ranchMarketStockReady', wakeRanchMarket);
     networkEvents.off('ranchMarketVisitChanged', onRanchMarketVisitChanged);
+    networkEvents.off('ranchBookReward', onRanchBookReward);
+    networkEvents.off('ranchFacilitiesChanged', onRanchFacilitiesChanged);
     networkEvents.off('ranchUnlocked', wakeRanchMarket);
     networkEvents.off('taskInfoNotify', onRanchTaskInfo);
     networkEvents.off('reconnect_failed', onReconnectFailed);

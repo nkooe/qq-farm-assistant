@@ -1,6 +1,12 @@
 const { sendMsgAsync, getUserState } = require('../utils/network');
 const { types, waitForProtoReady } = require('../utils/proto');
 const { toLong, sleep } = require('../utils/utils');
+function emitOwnLands(reply, full, socket, gid) {
+  const net = require('../utils/network');
+  if (!socket || net.getWs() !== socket || net.getUserState().gid !== gid) return;
+  const lands = reply.lands || (Array.isArray(reply.land) ? reply.land : reply.land ? [reply.land] : []);
+  if (Array.isArray(lands) && (full || lands.length)) net.networkEvents.emit('ownFarmLandsUpdated', lands, full);
+}
 
 /** 普通化肥 ID */
 const NORMAL_FERTILIZER_ID = 1011;
@@ -18,24 +24,29 @@ function setOperationLimitsCallback(callback) {
 
 /** 发送种植相关请求（通用） */
 async function sendPlantRequest(ReqType, ReplyType, method, landIds, hostGid) {
+  const socket = require('../utils/network').getWs(); const gid = getUserState().gid;
   const payload = ReqType.encode(ReqType.create({
     land_ids: landIds,
     host_gid: toLong(hostGid)
   })).finish();
   const { body } = await sendMsgAsync('gamepb.plantpb.PlantService', method, payload);
-  return ReplyType.decode(body);
+  const reply = ReplyType.decode(body);
+  emitOwnLands(reply, false, socket, gid);
+  return reply;
 }
 
 // ─── 农场 API ───
 
 /** 获取所有地块数据 */
 async function getAllLands() {
+  const socket = require('../utils/network').getWs(); const gid = getUserState().gid;
   const forecast = require('./level-forecast');
   const revision = forecast.getLandForecastRevision();
   const payload = types.AllLandsRequest.encode(types.AllLandsRequest.create({})).finish();
   const { body } = await sendMsgAsync('gamepb.plantpb.PlantService', 'AllLands', payload);
   const reply = types.AllLandsReply.decode(body);
   forecast.rememberLandForecast(reply.lands, getUserState(), revision);
+  emitOwnLands(reply, true, socket, gid);
   if (reply.operation_limits && onOperationLimitsUpdate) {
     onOperationLimitsUpdate(reply.operation_limits);
   }
@@ -45,13 +56,16 @@ async function getAllLands() {
 /** 一键收获 */
 async function harvest(landIds, isAll = true) {
   const userState = getUserState();
+  const socket = require('../utils/network').getWs(); const gid = userState.gid;
   const payload = types.HarvestRequest.encode(types.HarvestRequest.create({
     land_ids: landIds,
     host_gid: toLong(userState.gid),
     is_all: isAll
   })).finish();
   const { body } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Harvest', payload);
-  return types.HarvestReply.decode(body);
+  const reply = types.HarvestReply.decode(body);
+  emitOwnLands(reply, false, socket, gid);
+  return reply;
 }
 
 /** 浇水 */
@@ -89,11 +103,13 @@ async function fertilize(landIds, fertilizerId = NORMAL_FERTILIZER_ID, options =
   for (const landId of landIds) {
     if (options.canContinue && !options.canContinue()) break;
     try {
+      const session = require('./farm-state-events').captureFarmSession();
       const payload = types.FertilizeRequest.encode(types.FertilizeRequest.create({
         land_ids: [toLong(landId)],
         fertilizer_id: toLong(fertilizerId)
       })).finish();
-      await sendMsgAsync('gamepb.plantpb.PlantService', 'Fertilize', payload, options);
+      const { body } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Fertilize', payload, options);
+      require('./farm-state-events').observeFarmReply(types.FertilizeReply.decode(body), session);
       successCount++;
     } catch {
       break;
@@ -108,21 +124,27 @@ async function fertilize(landIds, fertilizerId = NORMAL_FERTILIZER_ID, options =
 
 /** 手动批量施肥：一次提交、保留逐地回包，不重试不确定结果。 */
 async function fertilizeBatch(landIds, fertilizerId, options = {}) {
+  const socket = require('../utils/network').getWs(); const gid = getUserState().gid;
   const payload = types.FertilizeRequest.encode(types.FertilizeRequest.create({
     land_ids: landIds.map(id => toLong(id)),
     fertilizer_id: toLong(fertilizerId)
   })).finish();
   const { body } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Fertilize', payload, options);
-  return types.FertilizeReply.decode(body);
+  const reply = types.FertilizeReply.decode(body);
+  emitOwnLands(reply, false, socket, gid);
+  return reply;
 }
 
 /** 铲除植物 */
 async function removePlant(landIds) {
+  const socket = require('../utils/network').getWs(); const gid = getUserState().gid;
   const payload = types.RemovePlantRequest.encode(types.RemovePlantRequest.create({
     land_ids: landIds.map(id => toLong(id))
   })).finish();
   const { body } = await sendMsgAsync('gamepb.plantpb.PlantService', 'RemovePlant', payload);
-  return types.RemovePlantReply.decode(body);
+  const reply = types.RemovePlantReply.decode(body);
+  emitOwnLands(reply, false, socket, gid);
+  return reply;
 }
 
 /** 升级土地 */

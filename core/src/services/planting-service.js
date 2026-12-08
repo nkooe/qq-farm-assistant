@@ -18,6 +18,7 @@ const { getShopInfo, buyGoods, getSeedShopId } = require('./farm-api');
 const { buildLandMap, getDisplayLandContext, getLandTypeByLevel } = require('./farm-land-analyzer');
 const { runFertilizerByConfig } = require('./farm-fertilizer');
 const { removePlant } = require('./farm-api');
+const { captureFarmSession, observeFarmReply } = require('./farm-state-events');
 
 const FARM_COLUMNS = 4;
 const FARM_ROWS = 6;
@@ -277,9 +278,11 @@ function expandRemoved2x2Lands(emptyLandIds, removedLandIds, lands) {
 }
 
 async function plant2x2Seed(seedId, group) {
+  const session = captureFarmSession();
   const payload = encodePlantRequest(seedId, group.landIds);
   const { body } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Plant', payload);
   const reply = types.PlantReply.decode(body);
+  observeFarmReply(reply, session);
   const landMap = buildLandMap(reply?.land || []);
   const master = landMap.get(group.masterLandId);
   const actualSlaves = new Set(
@@ -503,9 +506,11 @@ async function plantSeeds(seedId, landIds, options = {}) {
     pacing.lastPlantAt = performance.now();
 
     try {
+      const session = captureFarmSession();
       const payload = encodePlantRequest(seedId, [landId]);
       const { body } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Plant', payload);
       const reply = types.PlantReply.decode(body);
+      observeFarmReply(reply, session);
       const replyLands = Array.isArray(reply && reply.land) ? reply.land : [];
       const landMap = buildLandMap(replyLands);
       const tempLand = landMap.get(landId) || { id: landId };

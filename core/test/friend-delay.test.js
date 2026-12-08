@@ -8,8 +8,8 @@ const { EventEmitter } = require('node:events');
 const lock = require('../src/services/automation-lock');
 
 function harness(onWait, configure) {
-  let clock = 0, waits = 0;
-  const events = [], blacklist = [];
+  let clock = 0; let waits = 0;
+  const events = []; const blacklist = [];
   const auto = { friend: true, friend_steal: true };
   const filename = path.resolve(__dirname, '../src/services/friend-orchestrator.js');
   const local = createRequire(filename);
@@ -28,7 +28,7 @@ function harness(onWait, configure) {
     '../utils/network': { getUserState: () => ({ gid: 1, accountId: 'A' }), isConnected: () => true, getGatewayLoad: () => ({ oldestPendingAgeMs: 0 }), networkEvents: new EventEmitter() },
     '../utils/utils': { toNum: Number, log() {}, logWarn() {}, randomDelay: async () => {}, isTransientNetworkError: () => false },
     './friend-operation-limits': limits,
-    './friend-api': { inFriendQuietHours: () => false, clearAllInvalidKnownFriendGidCooldown() {},
+    './friend-api': { inFriendQuietHours: () => false, clearAllInvalidKnownFriendGidCooldown() {}, canScanFriend: () => true, hasDueFriendSummary: () => false,
       getAllFriends: async () => ({ friends: [2, 3].map(gid => ({ gid, plant: { steal_plant_num: 1 } })) }), extractReplyFriends: value => value.friends },
     './friend-visit': { visitFriendForSteal: async target => { events.push(`visit:${target.gid}`); } },
     './friend-pet-sync': { isPetSyncVisiting: () => false },
