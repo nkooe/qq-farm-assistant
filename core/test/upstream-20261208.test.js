@@ -60,11 +60,11 @@ test('ranch blacklist HTTP endpoints reject other accounts and use idempotent ta
 
 test('maturity planner handles deadline corrections, mature push duplicates, merged plots and protected crops', () => {
   let now = 1_000_000; let protectedCrop = false;
+  const serverOffsetSec = 0;
   const { createMaturityPlanner } = load('../src/services/farm-maturity.js', {
-    '../utils/utils': { toNum: Number, toTimeSec: Number, serverTimeToLocalMs: Number },
     './farm-land-analyzer': { getCurrentPhase: phases => phases[0], isExplicitMaturePhase: phase => phase?.phase === 6 },
   });
-  const planner = createMaturityPlanner({ now: () => now, isProtected: () => protectedCrop });
+  const planner = createMaturityPlanner({ now: () => now, serverNow: () => now / 1000 + serverOffsetSec, isProtected: () => protectedCrop });
   const growing = (id, at) => ({ id, unlocked: true, plant: { id: 1, season: 1, phases: [{ phase: 2, begin_time: 900 }, { phase: 6, begin_time: at / 1000 }] } });
   planner.observe([growing(1, now + 2000), { ...growing(2, now + 100), master_land_id: 1 }], true);
   assert.equal(planner.nextAt(), now + 2000);
@@ -79,6 +79,26 @@ test('maturity planner handles deadline corrections, mature push duplicates, mer
   assert.equal(planner.observe([{ ...mature, plant: { ...mature.plant, season: 2 } }], false, true), true);
   planner.reset(); assert.equal(planner.nextAt(), Infinity);
   assert.equal(planner.observe([mature], false, true), true);
+
+  const skewed = createMaturityPlanner({ now: () => now, serverNow: () => now / 1000 + 5 });
+  const skewedDeadline = { ...growing(2, now + 10_000), plant: { id: 2, season: 1, phases: [
+    { phase: 2, begin_time: 900 }, { phase: 6, begin_time: now / 1000 + 10 },
+  ] } };
+  skewed.observe([skewedDeadline], true);
+  assert.equal(skewed.nextAt(), now + 5000);
+
+  const liveNow = Date.now();
+  const liveServerNow = require('../src/utils/utils').getServerTimeSec();
+  const livePlanner = createMaturityPlanner({ now: Date.now });
+  livePlanner.observe([{
+    id: 3,
+    unlocked: true,
+    plant: { id: 3, season: 1, phases: [
+      { phase: 2, begin_time: liveServerNow - 30 },
+      { phase: 6, begin_time: liveServerNow + 10 },
+    ] },
+  }], true);
+  assert.ok(Math.abs(livePlanner.nextAt() - (liveNow + 10_000)) < 1000);
 });
 
 test('explicit maturity uses phase 6, phase 19 or phase_id 19 but never dead crops', () => {
