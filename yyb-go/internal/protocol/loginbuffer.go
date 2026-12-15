@@ -24,13 +24,15 @@ const (
 )
 
 type LoginBufferCredentials struct {
-	OpenID       string `json:"openid"`
-	AccessToken  string `json:"accesstoken"`
-	RefreshToken string `json:"refreshtoken"`
-	LoginType    string `json:"logintype"`
-	Nickname     string `json:"nickname"`
-	ExpiresAt    int64  `json:"expires_at"`
-	ExpiresIn    int64  `json:"expires_in"`
+	OpenID        string `json:"openid"`
+	AccessToken   string `json:"accesstoken"`
+	RefreshToken  string `json:"refreshtoken"`
+	LoginType     string `json:"logintype"`
+	Nickname      string `json:"nickname"`
+	ExpiresAt     int64  `json:"expires_at"`
+	ExpiresIn     int64  `json:"expires_in"`
+	DeviceGUID    string `json:"device_guid,omitempty"`
+	DeviceQIMEI36 string `json:"device_qimei36,omitempty"`
 }
 
 type RefreshRejectedError struct{ Code int }
@@ -65,13 +67,15 @@ func refreshRejection(code int, message string) bool {
 
 func CredentialsFromMap(m map[string]any) LoginBufferCredentials {
 	return LoginBufferCredentials{
-		OpenID:       stringFromMap(m, "openid"),
-		AccessToken:  stringFromMap(m, "accesstoken"),
-		RefreshToken: stringFromMap(m, "refreshtoken"),
-		LoginType:    defaultString(stringFromMap(m, "logintype"), "WX"),
-		Nickname:     stringFromMap(m, "nickname"),
-		ExpiresAt:    int64FromMap(m, "expires_at"),
-		ExpiresIn:    defaultInt64(int64FromMap(m, "expires_in"), 7200),
+		OpenID:        stringFromMap(m, "openid"),
+		AccessToken:   stringFromMap(m, "accesstoken"),
+		RefreshToken:  stringFromMap(m, "refreshtoken"),
+		LoginType:     defaultString(stringFromMap(m, "logintype"), "WX"),
+		Nickname:      stringFromMap(m, "nickname"),
+		ExpiresAt:     int64FromMap(m, "expires_at"),
+		ExpiresIn:     defaultInt64(int64FromMap(m, "expires_in"), 7200),
+		DeviceGUID:    stringFromMap(m, "device_guid"),
+		DeviceQIMEI36: stringFromMap(m, "device_qimei36"),
 	}
 }
 
@@ -84,6 +88,8 @@ func (c LoginBufferCredentials) ToMap() map[string]any {
 		"nickname":             c.Nickname,
 		"expires_at":           c.ExpiresAt,
 		"expires_in":           defaultInt64(c.ExpiresIn, 7200),
+		"device_guid":          c.DeviceGUID,
+		"device_qimei36":       c.DeviceQIMEI36,
 		"refresh_refreshed_at": time.Now().Unix(),
 	}
 }

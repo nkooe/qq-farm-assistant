@@ -49,6 +49,28 @@ func dialTCP(ctx context.Context, host string, port int, timeout time.Duration, 
 	return dialViaProxy(ctx, proxy, host, port, timeout)
 }
 
+// DialTCPContext opens one TCP connection through the same strict proxy path
+// used by the HTTP and game transports. It is exported for the YYB subscribe
+// WebSocket, which needs to perform its own TLS and HTTP upgrade handshake.
+func DialTCPContext(ctx context.Context, address, proxyValue string, timeout time.Duration) (net.Conn, error) {
+	host, portText, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, fmt.Errorf("invalid TCP address: %w", err)
+	}
+	port, err := net.LookupPort("tcp", portText)
+	if err != nil {
+		return nil, fmt.Errorf("invalid TCP port: %w", err)
+	}
+	proxy, err := parseTCPProxy(proxyValue)
+	if err != nil {
+		return nil, err
+	}
+	if proxy == nil {
+		return dialDirect(ctx, host, port, timeout)
+	}
+	return dialViaProxy(ctx, proxy, host, port, timeout)
+}
+
 func dialDirect(ctx context.Context, host string, port int, timeout time.Duration) (net.Conn, error) {
 	var d net.Dialer
 	if timeout > 0 {

@@ -3,10 +3,13 @@ package qr
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +17,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,24 +25,27 @@ import (
 )
 
 const (
-	oauthURL = "https://open.weixin.qq.com/connect/qrconnect" +
-		"?appid=wxd44977328b36e647" +
-		"&redirect_uri=https://yybadaccess.3g.qq.com/pc_yyb/pcyyb_oauth?login_type=WX" +
-		"&response_type=code&scope=snsapi_login,snsapi_runtime_pcsdk" +
-		"&state=web&fast_login=1&self_redirect=true"
-	callbackURL  = "https://yybadaccess.3g.qq.com/pc_yyb/pcyyb_oauth"
-	qrBase       = "https://open.weixin.qq.com/connect/qrcode/"
-	longPollBase = "https://long.open.weixin.qq.com/connect/l/qrconnect"
+	oauthURL             = "https://open.weixin.qq.com/connect/qrconnect"
+	callbackURL          = "https://yybadaccess.3g.qq.com/pc_yyb/pcyyb_oauth"
+	loginBufferCookieURL = "https://yybadaccess.3g.qq.com/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth"
+	backupYYBHost        = "yybadaccess.sparta.html5.qq.com"
+	qrBase               = "https://open.weixin.qq.com/connect/qrcode/"
+	longPollBase         = "https://long.open.weixin.qq.com/connect/l/qrconnect"
+	maxOAuthResponseBody = 128 * 1024
 )
 
 var (
-	uuidRE = regexp.MustCompile(`/connect/qrcode/([^"'>\s]+)`)
-	errRE  = regexp.MustCompile(`wx_errcode\s*=\s*["']?(\d+)`)
-	codeRE = regexp.MustCompile(`wx_code\s*=\s*(?:'([^']*)'|"([^"]*)")`)
+	uuidRE  = regexp.MustCompile(`/connect/qrcode/([^"'>\s]+)`)
+	errRE   = regexp.MustCompile(`wx_errcode\s*=\s*["']?(\d+)`)
+	codeRE  = regexp.MustCompile(`wx_code\s*=\s*(?:'([^']*)'|"([^"]*)")`)
+	titleRE = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+	tagsRE  = regexp.MustCompile(`(?s)<[^>]+>`)
+	spaceRE = regexp.MustCompile(`\s+`)
 )
 
 type Session struct {
 	ID             string
+	OAuthState     string
 	WXUUID         string
 	QRCodeURL      string
 	CreatedAt      time.Time
@@ -120,11 +127,34 @@ func (c *Client) CreateSessionWithProxy(ctx context.Context, proxyMode, tcpProxy
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, oauthURL, nil)
+	deviceGUID, err := newDeviceGUID()
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0")
+	qimei36, err := newQIMEI36()
+	if err != nil {
+		return nil, err
+	}
+	if err := registerYYBDevice(ctx, deviceGUID, tcpProxy); err != nil {
+		return nil, err
+	}
+	callback, err := url.Parse(callbackURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid OAuth callback URL")
+	}
+	jar.SetCookies(callback, []*http.Cookie{
+		{Name: "guid", Value: deviceGUID, Path: "/", Secure: true},
+		{Name: "qimei36", Value: qimei36, Path: "/", Secure: true},
+	})
+	oauthRequestURL, err := buildOAuthURL(deviceGUID)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, oauthRequestURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", yybUserAgent)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
@@ -142,6 +172,7 @@ func (c *Client) CreateSessionWithProxy(ctx context.Context, proxyMode, tcpProxy
 	wxuuid := m[1]
 	return &Session{
 		ID:             id,
+		OAuthState:     deviceGUID,
 		WXUUID:         wxuuid,
 		QRCodeURL:      qrBase + wxuuid,
 		CreatedAt:      time.Now(),
@@ -257,23 +288,11 @@ func (c *Client) GetLoginBuffer(ctx context.Context, sess *Session) (protocol.Lo
 	if sess.AuthorizeCode == "" {
 		return protocol.LoginBufferResult{}, fmt.Errorf("QR session is not authorized yet")
 	}
-	cb := callbackURL + "?" + url.Values{
-		"login_type": {"WX"},
-		"code":       {sess.AuthorizeCode},
-		"state":      {"web"},
-	}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cb, nil)
+	cb, err := buildOAuthCallbackURL(sess.AuthorizeCode, sess.OAuthState)
 	if err != nil {
 		return protocol.LoginBufferResult{}, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0")
-	resp, err := sess.HTTPClient.Do(req)
-	if err != nil {
-		return protocol.LoginBufferResult{}, err
-	}
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
-	creds, err := credentialsFromJar(sess.Jar, cb)
+	creds, err := fetchOAuthCredentials(ctx, sess.HTTPClient, sess.Jar, cb)
 	if err != nil {
 		return protocol.LoginBufferResult{}, err
 	}
@@ -289,6 +308,203 @@ func (c *Client) GetLoginBuffer(ctx context.Context, sess *Session) (protocol.Lo
 	sess.LoginBuffer = lb
 	sess.Status = "confirmed"
 	return protocol.LoginBufferResult{LoginBuffer: lb, Credentials: creds}, nil
+}
+
+func fetchOAuthCredentials(ctx context.Context, client *http.Client, jar http.CookieJar, callback string) (protocol.LoginBufferCredentials, error) {
+	callbackURL, err := url.Parse(callback)
+	if err != nil || !strings.EqualFold(callbackURL.Scheme, "https") || callbackURL.Host == "" {
+		return protocol.LoginBufferCredentials{}, fmt.Errorf("invalid OAuth callback URL")
+	}
+	callbackClient := *client
+	callbackClient.Jar = nil
+	callbackClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	currentURL := callbackURL
+	cookies := cookiePairs(jar.Cookies(callbackURL))
+	var callbackStatus int
+	var callbackCookies []*http.Cookie
+	var responseBody []byte
+	for redirects := 0; ; redirects++ {
+		req, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, currentURL.String(), nil)
+		if requestErr != nil {
+			return protocol.LoginBufferCredentials{}, requestErr
+		}
+		setOAuthBrowserHeaders(req)
+		if header := cookieHeader(cookies); header != "" {
+			req.Header.Set("Cookie", header)
+		}
+		resp, requestErr := callbackClient.Do(req)
+		if requestErr != nil {
+			return protocol.LoginBufferCredentials{}, requestErr
+		}
+		callbackStatus = resp.StatusCode
+		setCookies := resp.Cookies()
+		callbackCookies = append(callbackCookies, setCookies...)
+		jar.SetCookies(currentURL, setCookies)
+		for _, cookie := range setCookies {
+			if cookie != nil && cookie.Name != "" {
+				cookies = upsertCookiePair(cookies, cookie.Name, cookie.Value)
+			}
+		}
+		location := strings.TrimSpace(resp.Header.Get("Location"))
+		if location != "" && resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
+			_ = resp.Body.Close()
+			if redirects >= 9 {
+				return protocol.LoginBufferCredentials{}, fmt.Errorf("too many OAuth callback redirects")
+			}
+			nextURL, parseErr := currentURL.Parse(location)
+			if parseErr != nil || !strings.EqualFold(nextURL.Scheme, "https") || !isAllowedOAuthHost(nextURL.Hostname()) || (nextURL.Port() != "" && nextURL.Port() != "443") {
+				break
+			}
+			currentURL = nextURL
+			continue
+		}
+		responseBody, _ = io.ReadAll(io.LimitReader(resp.Body, maxOAuthResponseBody))
+		_ = resp.Body.Close()
+		break
+	}
+	creds, err := credentialsFromJar(jar, callback, callbackCookies...)
+	if err != nil {
+		if callbackStatus < http.StatusOK || callbackStatus >= http.StatusMultipleChoices {
+			detail := summarizeOAuthFailure(responseBody)
+			if detail != "" {
+				return protocol.LoginBufferCredentials{}, fmt.Errorf("OAuth callback ended with HTTP %d without required cookies (%s): %w", callbackStatus, detail, err)
+			}
+			return protocol.LoginBufferCredentials{}, fmt.Errorf("OAuth callback ended with HTTP %d without required cookies: %w", callbackStatus, err)
+		}
+		return protocol.LoginBufferCredentials{}, err
+	}
+	return creds, nil
+}
+
+func summarizeOAuthFailure(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	var businessError struct {
+		Ret     json.RawMessage `json:"ret"`
+		Code    json.RawMessage `json:"code"`
+		Msg     string          `json:"msg"`
+		Message string          `json:"message"`
+	}
+	if json.Unmarshal(body, &businessError) == nil {
+		var code int
+		_ = json.Unmarshal(businessError.Ret, &code)
+		if code == 0 {
+			_ = json.Unmarshal(businessError.Code, &code)
+		}
+		message := strings.ToUpper(strings.TrimSpace(defaultString(businessError.Msg, businessError.Message)))
+		if code == -107 && (message == "RC_NO_AUTH_ERR" || message == "") {
+			return "Tencent authorization rejected (business code -107, RC_NO_AUTH_ERR)"
+		}
+		if code != 0 && code >= -999999 && code <= 999999 {
+			return fmt.Sprintf("OAuth callback business error code %d", code)
+		}
+	}
+	content := strings.ToValidUTF8(string(body), "")
+	if match := titleRE.FindStringSubmatch(content); len(match) == 2 {
+		content = match[1]
+	} else {
+		content = tagsRE.ReplaceAllString(content, " ")
+	}
+	content = html.UnescapeString(content)
+	content = spaceRE.ReplaceAllString(strings.TrimSpace(content), " ")
+	content = strings.ToLower(content)
+	known := []struct {
+		pattern *regexp.Regexp
+		label   string
+	}{
+		{regexp.MustCompile(`access denied|forbidden`), "access denied"},
+		{regexp.MustCompile(`invalid (?:redirect_uri|redirect uri)`), "invalid redirect URI"},
+		{regexp.MustCompile(`invalid state|state mismatch`), "state rejected"},
+		{regexp.MustCompile(`invalid (?:oauth )?code|code expired|expired code`), "authorization code rejected"},
+		{regexp.MustCompile(`captcha|verification required|human verification`), "verification required"},
+		{regexp.MustCompile(`risk control|risk check|suspicious request`), "risk check rejected request"},
+		{regexp.MustCompile(`request blocked|blocked request`), "request blocked"},
+	}
+	for _, candidate := range known {
+		if candidate.pattern.MatchString(content) {
+			return candidate.label
+		}
+	}
+	sum := sha256.Sum256(body)
+	return fmt.Sprintf("unclassified response, %d bytes, sha256=%x", len(body), sum[:6])
+}
+
+func buildOAuthURL(state string) (string, error) {
+	if strings.TrimSpace(state) == "" {
+		return "", fmt.Errorf("OAuth state is required")
+	}
+	redirect := callbackURL + "?" + url.Values{"login_type": {"WX"}}.Encode()
+	parsed, err := url.Parse(oauthURL)
+	if err != nil {
+		return "", err
+	}
+	parsed.RawQuery = url.Values{
+		"appid":         {"wxd44977328b36e647"},
+		"redirect_uri":  {redirect},
+		"response_type": {"code"},
+		"scope":         {"snsapi_login,snsapi_runtime_pcsdk"},
+		"state":         {state},
+		"fast_login":    {"1"},
+		"self_redirect": {"true"},
+	}.Encode()
+	parsed.Fragment = "wechat_redirect"
+	return parsed.String(), nil
+}
+
+func buildOAuthCallbackURL(code, state string) (string, error) {
+	if strings.TrimSpace(code) == "" || strings.TrimSpace(state) == "" {
+		return "", fmt.Errorf("OAuth code and state are required")
+	}
+	return callbackURL + "?" + url.Values{
+		"login_type": {"WX"},
+		"code":       {code},
+		"state":      {state},
+	}.Encode(), nil
+}
+
+func setOAuthBrowserHeaders(req *http.Request) {
+	req.Header.Set("User-Agent", yybUserAgent)
+	req.Header.Set("Referer", "https://open.weixin.qq.com/")
+}
+
+type cookiePair struct {
+	name  string
+	value string
+}
+
+func cookiePairs(cookies []*http.Cookie) []cookiePair {
+	pairs := make([]cookiePair, 0, len(cookies))
+	for _, cookie := range cookies {
+		if cookie != nil && cookie.Name != "" {
+			pairs = upsertCookiePair(pairs, cookie.Name, cookie.Value)
+		}
+	}
+	return pairs
+}
+
+func upsertCookiePair(cookies []cookiePair, name, value string) []cookiePair {
+	for i := range cookies {
+		if cookies[i].name == name {
+			cookies[i].value = value
+			return cookies
+		}
+	}
+	return append(cookies, cookiePair{name: name, value: value})
+}
+
+func cookieHeader(cookies []cookiePair) string {
+	values := make([]string, 0, len(cookies))
+	for _, cookie := range cookies {
+		if cookie.name != "" {
+			values = append(values, cookie.name+"="+cookie.value)
+		}
+	}
+	return strings.Join(values, "; ")
+}
+
+func isAllowedOAuthHost(host string) bool {
+	return strings.EqualFold(host, "yybadaccess.3g.qq.com") || strings.EqualFold(host, backupYYBHost)
 }
 
 func (c *Client) RefreshLoginBuffer(ctx context.Context, creds protocol.LoginBufferCredentials) (protocol.LoginBufferResult, error) {
@@ -341,22 +557,57 @@ func classifyPoll(errcode *int, code string) string {
 	return "unknown"
 }
 
-func credentialsFromJar(jar http.CookieJar, rawURL string) (protocol.LoginBufferCredentials, error) {
-	u, _ := url.Parse(rawURL)
+func credentialsFromJar(jar http.CookieJar, rawURL string, responseCookies ...*http.Cookie) (protocol.LoginBufferCredentials, error) {
 	var cookies []*http.Cookie
-	if u != nil {
-		cookies = append(cookies, jar.Cookies(u)...)
+	// Cookies can be scoped to the OAuth callback or to the login-buffer API.
+	// Query both paths on the callback host so a path-scoped auth cookie is
+	// not mistaken for a missing OAuth credential after a redirect.
+	cookieURLs := []string{rawURL}
+	callback, err := url.Parse(rawURL)
+	if err == nil {
+		hosts := []string{callback.Host}
+		if !strings.EqualFold(callback.Hostname(), backupYYBHost) {
+			hosts = append(hosts, backupYYBHost)
+		}
+		for _, host := range hosts {
+			loginBufferURL := *callback
+			loginBufferURL.Host = host
+			loginBufferURL.Path = "/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth"
+			loginBufferURL.RawQuery = ""
+			loginBufferURL.Fragment = ""
+			cookieURLs = append(cookieURLs, loginBufferURL.String())
+			rootURL := &url.URL{Scheme: callback.Scheme, Host: host}
+			cookieURLs = append(cookieURLs, rootURL.String())
+		}
 	}
-	hostURL, _ := url.Parse("https://yybadaccess.3g.qq.com/")
-	cookies = append(cookies, jar.Cookies(hostURL)...)
+	// Keep support for the configured production login-buffer host if a
+	// deployment routes OAuth callbacks through a different YYB subdomain.
+	cookieURLs = append(cookieURLs, loginBufferCookieURL)
+	for _, raw := range cookieURLs {
+		u, parseErr := url.Parse(raw)
+		if parseErr == nil {
+			cookies = append(cookies, jar.Cookies(u)...)
+		}
+	}
+	cookies = append(cookies, responseCookies...)
 	values := map[string]string{}
 	for _, ck := range cookies {
-		values[ck.Name] = ck.Value
+		name := strings.ToLower(strings.TrimSpace(ck.Name))
+		if name != "" && values[name] == "" {
+			values[name] = ck.Value
+		}
 	}
-	openid := values["openid"]
-	accessToken := values["accesstoken"]
+	openid := strings.TrimSpace(values["openid"])
+	accessToken := strings.TrimSpace(values["accesstoken"])
 	if openid == "" || accessToken == "" {
-		return protocol.LoginBufferCredentials{}, fmt.Errorf("OAuth callback did not set required cookies")
+		missing := make([]string, 0, 2)
+		if openid == "" {
+			missing = append(missing, "openid")
+		}
+		if accessToken == "" {
+			missing = append(missing, "accesstoken")
+		}
+		return protocol.LoginBufferCredentials{}, fmt.Errorf("OAuth callback did not provide required cookies: %s", strings.Join(missing, ", "))
 	}
 	expiresIn := int64(7200)
 	if values["expires_in"] != "" {
@@ -365,13 +616,15 @@ func credentialsFromJar(jar http.CookieJar, rawURL string) (protocol.LoginBuffer
 		}
 	}
 	return protocol.LoginBufferCredentials{
-		OpenID:       openid,
-		AccessToken:  accessToken,
-		RefreshToken: values["refreshtoken"],
-		LoginType:    defaultString(values["logintype"], "WX"),
-		Nickname:     values["nickname"],
-		ExpiresAt:    time.Now().Unix() + expiresIn,
-		ExpiresIn:    expiresIn,
+		OpenID:        openid,
+		AccessToken:   accessToken,
+		RefreshToken:  strings.TrimSpace(values["refreshtoken"]),
+		LoginType:     defaultString(strings.TrimSpace(values["logintype"]), "WX"),
+		Nickname:      values["nickname"],
+		ExpiresAt:     time.Now().Unix() + expiresIn,
+		ExpiresIn:     expiresIn,
+		DeviceGUID:    strings.TrimSpace(values["guid"]),
+		DeviceQIMEI36: strings.TrimSpace(values["qimei36"]),
 	}, nil
 }
 

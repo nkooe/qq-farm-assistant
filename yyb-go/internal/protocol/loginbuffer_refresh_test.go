@@ -78,3 +78,17 @@ func TestCredentialProtocolErrorsExposeOnlySafeDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceIdentityPersistsWithLoginCredentials(t *testing.T) {
+	input := LoginBufferCredentials{
+		OpenID:        "openid",
+		AccessToken:   "access",
+		DeviceGUID:    "3fe3a92a0f5c42debd8dc2f8df1c2192",
+		DeviceQIMEI36: "0123456789abcdef0123456789abcdef0123",
+	}
+	stored := input.ToMap()
+	loaded := CredentialsFromMap(stored)
+	if loaded.DeviceGUID != input.DeviceGUID || loaded.DeviceQIMEI36 != input.DeviceQIMEI36 {
+		t.Fatal("device identity was not preserved with the account credentials")
+	}
+}
