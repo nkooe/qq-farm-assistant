@@ -491,19 +491,19 @@ async function fetchGameVersion() {
     <div class="bg-decoration" aria-hidden="true">
       <!-- 天空渐变 -->
       <div class="sky-gradient" />
-
+      
       <!-- 太阳（脉动发光） -->
       <div class="sun-decoration">
         <div class="sun-core" />
         <div class="sun-glow-1" />
         <div class="sun-glow-2" />
       </div>
-
+      
       <!-- 漂浮云朵 -->
       <div class="cloud cloud-1" />
       <div class="cloud cloud-2" />
       <div class="cloud cloud-3" />
-
+      
       <!-- 漂浮粒子（晨光中的尘埃） -->
       <div class="particle particle-1" />
       <div class="particle particle-2" />
@@ -511,14 +511,14 @@ async function fetchGameVersion() {
       <div class="particle particle-4" />
       <div class="particle particle-5" />
       <div class="particle particle-6" />
-
+      
     </div>
 
     <!-- ===== 登录卡片（带入场动画） ===== -->
     <main class="login-card">
       <!-- 卡片顶部装饰光晕 -->
       <div class="card-glow" />
-
+      
       <!-- Logo 区域（带呼吸光环） -->
       <div class="logo-area">
         <div class="logo-icon-wrapper">
@@ -587,7 +587,7 @@ async function fetchGameVersion() {
             :strength="passwordStrength"
             compact
           />
-
+          
           <!-- 消息动画容器 -->
           <Transition name="msg-slide">
             <div v-if="error" class="message error-message" :key="'error-'+error">

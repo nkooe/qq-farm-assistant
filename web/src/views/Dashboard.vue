@@ -54,7 +54,7 @@ const { dashboardItems } = storeToRefs(bagStore)
 const showAccountDropdown = ref(false)
 const showAccountModal = ref(false)
 const showCareerModal = ref(false)
-const accountModalDefaultTab = ref<'manual' | 'yyb' | undefined>(undefined)
+const accountModalDefaultTab = ref<'manual' | 'pcmanager' | undefined>(undefined)
 // —— 更新 Code 并重连 ——
 const showUpdateCodeModal = ref(false)
 const qqScanAccount = ref<Account | null>(null)
@@ -89,24 +89,24 @@ async function handleAccountSaved() {
   await accountStore.fetchAccounts()
 }
 
-// 应用宝账号保存或启动后刷新列表，保持弹窗显示连接状态
+// 电脑管家账号保存或启动后刷新列表，保持弹窗显示连接状态
 async function handleAccountRefreshed(accountId?: string) {
   await accountStore.fetchAccounts()
   if (accountId)
     accountStore.selectAccount(String(accountId))
 }
 
-function openYybScanUpdate() {
+function openPcManagerScanUpdate() {
   const account = currentAccount.value
-  if (!account?.yybOpenid)
+  if (account?.loginType !== 'pcmanager')
     return
   accountToEdit.value = account
-  accountModalDefaultTab.value = 'yyb'
+  accountModalDefaultTab.value = 'pcmanager'
   showAccountModal.value = true
 }
 
 function openQqScanUpdate() {
-  if (currentAccount.value?.platform === 'qq' && !currentAccount.value.yybOpenid)
+  if (currentAccount.value?.platform === 'qq' && currentAccount.value.loginType !== 'pcmanager')
     qqScanAccount.value = { ...currentAccount.value }
 }
 
@@ -908,7 +908,7 @@ useIntervalFn(updateCountdowns, 1000)
 
     </div>
 
-    <AccountHealthPanel v-if="currentAccount?.yybOpenid" :account="currentAccount" />
+    <AccountHealthPanel v-if="currentAccount?.loginType === 'pcmanager'" :account="currentAccount" />
 
     <!-- ===== 概览 ===== -->
     <div v-show="activeTab === 'overview'" class="overview-panel grid grid-cols-1 gap-4 lg:grid-cols-3 sm:grid-cols-2">
@@ -971,7 +971,7 @@ useIntervalFn(updateCountdowns, 1000)
                 <span class="max-w-[80px] truncate text-xs font-semibold text-gray-800 dark:text-gray-200" :title="String(nickName)">
                   {{ nickName }}
                 </span>
-
+                
 
               </div>
 
@@ -1057,7 +1057,7 @@ useIntervalFn(updateCountdowns, 1000)
           <div class="text-sm text-gray-400">请先运行账号或检查网络连接。若被手机登录顶掉，可更新 Code 后重连。</div>
           <div class="flex flex-wrap justify-center gap-2">
             <BaseButton
-              v-if="currentAccount?.platform === 'qq' && !currentAccount?.yybOpenid"
+              v-if="currentAccount?.platform === 'qq' && currentAccount?.loginType !== 'pcmanager'"
               variant="outline"
               @click="openQqScanUpdate"
             >
@@ -1065,12 +1065,12 @@ useIntervalFn(updateCountdowns, 1000)
               QQ 扫码更新
             </BaseButton>
             <BaseButton
-              v-if="currentAccount?.yybOpenid"
+              v-if="currentAccount?.loginType === 'pcmanager'"
               variant="outline"
-              @click="openYybScanUpdate"
+              @click="openPcManagerScanUpdate"
             >
               <span class="i-carbon-qr-code" />
-              应用宝扫码更新
+              电脑管家扫码更新
             </BaseButton>
             <BaseButton variant="primary" @click="showUpdateCodeModal = true">
               <span class="i-carbon-refresh" />
@@ -1388,7 +1388,7 @@ useIntervalFn(updateCountdowns, 1000)
       :show="showAccountModal"
       :edit-data="accountToEdit"
       :default-tab="accountModalDefaultTab"
-      :yyb-update-only="accountModalDefaultTab === 'yyb'"
+      :pcmanager-update-only="accountModalDefaultTab === 'pcmanager'"
       @close="showAccountModal = false; accountToEdit = null; accountModalDefaultTab = undefined"
       @saved="handleAccountSaved"
       @refresh="handleAccountRefreshed"

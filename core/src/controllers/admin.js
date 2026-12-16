@@ -43,7 +43,7 @@ const { registerAdminAuthRoutes } = require("./admin-auth-routes");
 const { registerAdminBagRoutes } = require("./admin-bag-routes");
 const { registerAdminCardRoutes } = require("./admin-card-routes");
 const { registerAdminCurrentUserRoutes } = require("./admin-current-user-routes");
-const { registerAdminYybRoutes } = require("./admin-yyb-routes");
+const { registerAdminPcManagerRoutes } = require("./admin-pcmanager-routes");
 const { registerAdminQqLoginRoutes } = require("./admin-qq-login-routes");
 const { getQqLoginService } = require("../services/qq-login-service");
 const {
@@ -496,7 +496,7 @@ function startAdminServer(dataProvider) {
   const { createUserDeletion } = require("../services/user-deletion");
   const deleteUserData = createUserDeletion({ userStore, store, provider, qqLogin: getQqLoginService(),
     invalidateSessions: invalidateAdminSessions, purgeRefreshJobs: (userId, ids) => accountRoutes.purgeUserJobs(userId, ids),
-    purgeYybState: userId => yybRoutes.purgeUserState(userId) });
+    purgePcManagerState: userId => pcManagerRoutes.purgeUserState(userId) });
   registerAdminUserRoutes({
     app,
     requireAdminToken,
@@ -517,17 +517,13 @@ function startAdminServer(dataProvider) {
     userStore,
     store,
   });
-  const yybRoutes = registerAdminYybRoutes({
+  const pcManagerRoutes = registerAdminPcManagerRoutes({
     app,
     requireAdminToken,
-    sendProviderError,
     getAccountsForUser,
     canAccessAccount,
-    onProxyProfileChanged: async (profileId, apiBase) => {
-      const normalized = value => String(value || '').replace(/\/+$/, '');
-      if (normalized(apiBase) !== normalized(process.env.YYB_API_URL)) return;
-      await Promise.all([provider.reloadProxyProfile(profileId), qqLogin.invalidateProxyProfile(profileId)]);
-    },
+    addOrUpdateAccount,
+    provider,
   });
   const qqLogin = getQqLoginService();
   qqLogin.start();
@@ -554,10 +550,12 @@ function startAdminServer(dataProvider) {
     getAccessibleAccountIdsFromRequest,
     userStore,
     sendProviderError,
+    deletePcManagerAccount: account => pcManagerRoutes.deleteAccount(account),
+    onPcManagerAccountUpdated: account => pcManagerRoutes.syncAccountProxy(account),
   });
   const { createUserAccessMonitor } = require('../services/user-access-monitor');
   const userAccessMonitor = createUserAccessMonitor({
-    userStore, provider, qqLogin, yybRoutes,
+    userStore, provider, qqLogin, pcManagerRoutes,
     cancelUserJobs: (userId, ids) => accountRoutes.cancelUserJobs(userId, ids),
     cleanupSessions: cleanupInvalidAdminSessions, logger: adminLogger,
   });

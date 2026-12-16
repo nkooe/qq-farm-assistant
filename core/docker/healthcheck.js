@@ -1,4 +1,4 @@
-// Probe both services. No authentication secrets are printed or passed in argv.
+// Probe the panel and its per-user proxy profile store.
 const http = require('node:http');
 
 function probe(port, path, json = false) {
@@ -10,7 +10,10 @@ function probe(port, path, json = false) {
       res.on('end', () => {
         if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
         if (json) {
-          try { if (JSON.parse(body).data?.ok !== true) return reject(new Error('YYB unavailable')); }
+          try {
+            const health = JSON.parse(body).data;
+            if (health?.ok !== true || health?.mode !== 'proxy-store-only') return reject(new Error('Proxy store unavailable'));
+          }
           catch (error) { return reject(error); }
         }
         resolve();
@@ -23,5 +26,5 @@ function probe(port, path, json = false) {
 
 Promise.all([
   probe(Number(process.env.ADMIN_PORT) || 3007, '/'),
-  probe(Number(process.env.YYB_PORT) || 8450, '/health', true),
+  probe(Number(process.env.PROXY_STORE_PORT) || 8450, '/health', true),
 ]).catch(() => { process.exitCode = 1; });

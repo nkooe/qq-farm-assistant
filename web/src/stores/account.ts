@@ -22,7 +22,6 @@ export interface Account {
   proxyProfileId?: number | null
   qqAutoCodeAvailable?: boolean
   qqAutoReconnect?: boolean
-  yybOpenid?: string
   autoStart?: boolean
   running?: boolean
   connected?: boolean
@@ -43,7 +42,7 @@ export interface RefreshWxCodesResult {
     accountId: string
     name: string
     ok: boolean
-    source?: 'yyb' | 'wxid'
+    source?: 'pcmanager' | 'wxid'
     error?: string
   }>
 }

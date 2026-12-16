@@ -23,18 +23,18 @@ async function expectFits(page: Page) {
 
 test('shared proxy options show only their name without an empty address', async ({ page }) => {
   await mockApi(page, [])
-  await page.route('**/api/yyb/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [
+  await page.route('**/api/pcmanager/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [
     { id: 7, name: '广东', redacted: true },
     { id: 8, name: '自有代理', host: '192.0.2.8', port: 1080 },
     { id: 9, name: '仅名称代理' },
     { id: 10, name: '脱敏优先', redacted: true, host: '192.0.2.10', port: 1080 },
   ] } }))
-  await page.route('**/api/yyb/qr/create', route => route.fulfill({ json: { ok: true, data: { session_id: 'proxy-display', qr_url: '' } } }))
-  await page.route('**/api/yyb/qr/poll', route => route.fulfill({ json: { ok: true, data: { status: 'pending' } } }))
+  await page.route('**/api/pcmanager/qr/create', route => route.fulfill({ json: { ok: true, data: { session_id: 'proxy-display', qr_url: '' } } }))
+  await page.route('**/api/pcmanager/qr/poll', route => route.fulfill({ json: { ok: true, data: { status: 'pending' } } }))
   await page.goto('/test/browser/accounts.html')
   await page.getByRole('button', { name: '添加账号', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加账号' })
-  await dialog.getByRole('tab', { name: '应用宝扫码' }).click()
+  await dialog.getByRole('tab', { name: '电脑管家扫码' }).click()
   await expect(dialog.locator('option[value="7"]')).toHaveText('广东')
   await expect(dialog.locator('option[value="8"]')).toHaveText('自有代理（192.0.2.8:1080）')
   await expect(dialog.locator('option[value="9"]')).toHaveText('仅名称代理')
@@ -62,7 +62,7 @@ for (const [kind, state, label] of [
 }
 
 test('server kick displays automatic retry countdown without asking for manual startup', async ({ page }) => {
-  await mockApi(page, [{ id: 'kicked', name: '被踢账号', platform: 'wx', loginType: 'yyb', yybOpenid: 'fixture', runtimeState: 'reconnecting', running: false, autoStart: true, runtimeReconnect: { state: 'scheduled', kind: 'kicked', attempt: 1, nextRetryAt: Date.now() + 60000 } }] as any)
+  await mockApi(page, [{ id: 'kicked', name: '被踢账号', platform: 'wx', loginType: 'pcmanager', pcmanagerRef: 'fixture', runtimeState: 'reconnecting', running: false, autoStart: true, runtimeReconnect: { state: 'scheduled', kind: 'kicked', attempt: 1, nextRetryAt: Date.now() + 60000 } }] as any)
   await page.route('**/api/accounts/kicked/health', route => route.fulfill({ json: { ok: true, data: { supported: false, runtime: {} } } }))
   await page.goto('/test/browser/accounts.html')
   await expect(page.getByText(/被踢下线，第 1 次重连，\d+ 秒后重试/)).toBeVisible()
@@ -103,7 +103,7 @@ async function mockOfflineDashboard(page: Page, platform = 'qq') {
   await page.route('**/api/status', route => route.fulfill({ json: { ok: true, data: { connection: { connected: false } } } }))
   await page.route('**/api/logs**', route => route.fulfill({ json: { ok: true, data: [] } }))
   await page.route('**/api/account-logs**', route => route.fulfill({ json: { ok: true, data: [] } }))
-  await page.route('**/api/yyb/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [{ id: 7, name: '原账号代理' }] } }))
+  await page.route('**/api/pcmanager/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [{ id: 7, name: '原账号代理' }] } }))
 }
 
 test('offline dashboard QQ scan updates its bound account using the original proxy', async ({ page }) => {
@@ -154,7 +154,7 @@ for (const saved of [true, false]) {
     await page.getByRole('button', { name: /状态检查/ }).click()
     await expect(page.getByText(saved ? '登录态：已保存' : '登录态：未保存', { exact: true })).toBeVisible()
     await expect(page.getByText('登录失效请重新扫码。', { exact: true })).toHaveCount(0)
-    await expect(page.getByText('凭据续期详情仅支持内置应用宝账号', { exact: false })).toHaveCount(0)
+    await expect(page.getByText('凭据续期详情仅支持内置电脑管家账号', { exact: false })).toHaveCount(0)
     await expectFits(page)
     await page.screenshot({ path: test.info().outputPath(`qq-native-health-${saved}.png`) })
   })
@@ -244,7 +244,7 @@ test('QQ scan update shows a wrong-account error without claiming success or add
 test('QQ update never falls back to direct when the original proxy is missing', async ({ page }) => {
   await mockOfflineDashboard(page)
   let creates = 0
-  await page.route('**/api/yyb/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [] } }))
+  await page.route('**/api/pcmanager/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [] } }))
   await page.route('**/api/qq-login/sessions', (route) => {
     creates++
     return route.fulfill({ json: { ok: true } })
@@ -257,28 +257,28 @@ test('QQ update never falls back to direct when the original proxy is missing', 
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
 })
 
-test('login dialog keeps manual and YYB login beside native QQ scan without starting it early', async ({ page }) => {
+test('login dialog keeps manual and PCManager login beside native QQ scan without starting it early', async ({ page }) => {
   await mockApi(page, [])
   const requested: string[] = []
   const errors: string[] = []
   page.on('request', request => requested.push(new URL(request.url()).pathname))
   page.on('pageerror', error => errors.push(error.message))
-  await page.route('**/api/yyb/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [] } }))
-  await page.route('**/api/yyb/qr/create', route => route.fulfill({ json: { ok: true, data: {
-    session_id: 'yyb-session',
+  await page.route('**/api/pcmanager/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [] } }))
+  await page.route('**/api/pcmanager/qr/create', route => route.fulfill({ json: { ok: true, data: {
+    session_id: 'pcmanager-session',
     image_base64: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
   } } }))
-  await page.route('**/api/yyb/qr/poll', route => route.fulfill({ json: { ok: true, data: { status: 'pending' } } }))
+  await page.route('**/api/pcmanager/qr/poll', route => route.fulfill({ json: { ok: true, data: { status: 'pending' } } }))
   await page.goto('/test/browser/accounts.html')
   await page.getByRole('button', { name: '添加账号', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加账号' })
-  await expect(dialog.getByRole('tab')).toHaveText(['手动填码', 'QQ 扫码登录', '应用宝扫码'])
+  await expect(dialog.getByRole('tab')).toHaveText(['手动填码', 'QQ 扫码登录', '电脑管家扫码'])
   await expect(dialog.getByRole('tab', { name: '手动填码' })).toHaveAttribute('aria-selected', 'true')
   await expect(dialog.getByPlaceholder('请输入登录 Code')).toBeVisible()
   await expect(dialog.getByText('QQ 小程序', { exact: true })).toBeVisible()
-  await dialog.getByRole('tab', { name: '应用宝扫码' }).click()
-  await expect.poll(() => requested.filter(path => path === '/api/yyb/qr/create').length).toBe(1)
-  await expect.poll(() => requested.includes('/api/yyb/qr/poll')).toBe(true)
+  await dialog.getByRole('tab', { name: '电脑管家扫码' }).click()
+  await expect.poll(() => requested.filter(path => path === '/api/pcmanager/qr/create').length).toBe(1)
+  await expect.poll(() => requested.includes('/api/pcmanager/qr/poll')).toBe(true)
   await page.screenshot({ path: test.info().outputPath('remaining-login-methods.png') })
   await expectFits(page)
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
@@ -298,7 +298,7 @@ test('QQ scan imports its real returned Code once and displays a copyable result
   const imported: any[] = []
   let polls = 0
   let cancelled = 0
-  await page.route('**/api/yyb/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [] } }))
+  await page.route('**/api/pcmanager/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [] } }))
   await page.route('**/api/qq-login/sessions', route => route.fulfill({ status: 201, json: { ok: true, data: { sessionId: 'qq-native-fixture', status: 'starting' } } }))
   await page.route('**/api/qq-login/sessions/qq-native-fixture', async (route) => {
     if (route.request().method() === 'DELETE') {
@@ -339,7 +339,7 @@ test('QQ scan imports its real returned Code once and displays a copyable result
 test('QQ proxy selection recreates the scan and same-account import reports an update with the fresh copyable Code', async ({ page }) => {
   await mockApi(page, [])
   const choices: any[] = []
-  await page.route('**/api/yyb/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [{ id: 7, name: '测试代理' }] } }))
+  await page.route('**/api/pcmanager/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [{ id: 7, name: '测试代理' }] } }))
   await page.route('**/api/qq-login/sessions', async (route) => {
     choices.push(route.request().postDataJSON())
     await route.fulfill({ status: 201, json: { ok: true, data: { sessionId: `proxy-${choices.length}` } } })
@@ -366,7 +366,7 @@ test('QQ proxy selection recreates the scan and same-account import reports an u
 test('QQ proxy inventory failure pauses scan creation until retry', async ({ page }) => {
   await mockApi(page, [])
   let creates = 0
-  await page.route('**/api/yyb/proxy-profiles', route => route.fulfill({ status: 503, json: { ok: false, error: '代理服务暂时不可用' } }))
+  await page.route('**/api/pcmanager/proxy-profiles', route => route.fulfill({ status: 503, json: { ok: false, error: '代理服务暂时不可用' } }))
   await page.route('**/api/qq-login/sessions', (route) => {
     creates++
     return route.fulfill({ json: { ok: true } })
@@ -384,7 +384,7 @@ test('switching tabs cancels its QQ scan and never imports a late result', async
   await mockApi(page, [])
   let cancelled = 0
   let imported = 0
-  await page.route('**/api/yyb/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [] } }))
+  await page.route('**/api/pcmanager/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [] } }))
   await page.route('**/api/qq-login/sessions', route => route.fulfill({ status: 201, json: { ok: true, data: { sessionId: 'qq-cancel-fixture' } } }))
   await page.route('**/api/qq-login/sessions/qq-cancel-fixture', async (route) => {
     if (route.request().method() === 'DELETE') {
@@ -532,7 +532,7 @@ test('long cleanup list scrolls inside the dialog while confirmation remains rea
 })
 
 test('reconnecting accounts show their retry plan, stay out of cleanup and can cancel recovery', async ({ page }) => {
-  const pending = { id: '5', name: '等待重连账号', runtimeState: 'reconnecting', running: false, yybOpenid: 'fixture', runtimeReconnect: { state: 'scheduled', attempt: 2, nextRetryAt: Date.now() + 300000, reason: 'heartbeat_timeout' } }
+  const pending = { id: '5', name: '等待重连账号', runtimeState: 'reconnecting', running: false, pcmanagerRef: 'fixture', runtimeReconnect: { state: 'scheduled', attempt: 2, nextRetryAt: Date.now() + 300000, reason: 'heartbeat_timeout' } }
   const stale = { id: '6', name: '旧状态恢复账号', runtimeState: 'stopped', running: false, runtimeReconnect: { state: 'scheduled', attempt: 4, nextRetryAt: Date.now() + 600000, reason: 'startup_failed' } }
   await mockApi(page, [...initialAccounts, pending, stale])
   const actions: string[] = []

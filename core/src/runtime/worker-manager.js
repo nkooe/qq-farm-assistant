@@ -197,94 +197,34 @@ function createWorkerManager(deps) {
         return worker;
     }
 
-    /**
-     * 应用宝账号启动前自动刷新 code
-     * 调应用宝接口用 openid 换新的 code，覆盖 account.code。
-     * 失败时保留账号并返回诊断，由启动状态提示重试。
-     */
-    function refreshYybCodeIfNeeded(account, options = {}) {
-        return loginRecovery.run(account, 'yyb', ({ signal }) => requestYybCode(account, signal), options);
+    function refreshPcManagerCodeIfNeeded(account, options = {}) {
+        return loginRecovery.run(account, 'pcmanager', ({ signal }) => requestPcManagerCode(account, signal), options);
     }
 
-    async function requestYybCode(account, signal) {
-        if (!account || account.loginType !== 'yyb' || !account.yybOpenid) {
-            return { ok: false, error: '账号不是有效的应用宝账号' };
+    async function requestPcManagerCode(account, signal) {
+        if (!account || account.loginType !== 'pcmanager' || !account.pcmanagerRef) {
+            return { ok: false, error: '请重新绑定电脑管家账号', kind: 'configuration' };
         }
         const request = requestDeadline(signal, 45000);
         try {
             if (request.signal.aborted) throw new LoginRecoveryError('取码已取消', 'cancelled', 410);
-            // 第三方 YYB：直接调第三方接口换 code（与内置 yyb-go 同协议、可刷新）
-            if (account.provider === 'thirdparty') {
-                const { getThirdpartyYybCode } = require('../utils/thirdpartyYyb');
-                const result = await getThirdpartyYybCode({
-                    apiBase: account.thirdparty?.apiBase,
-                    apiToken: account.thirdparty?.apiToken,
-                    openid: account.thirdparty?.openid || account.yybOpenid,
-                    forceRefresh: false,
-                    signal: request.signal,
-                });
-                if (result.ok && result.code) {
-                    if (signal?.aborted) throw new LoginRecoveryError('取码已取消', 'cancelled', 410);
-                    log('系统', `账号 ${account.name} 第三方应用宝 code 已自动刷新`, {
-                        accountId: String(account.id),
-                    });
-                    return { ok: true, code: result.code, source: 'yyb' };
-                }
-                const error = result.error || '第三方应用宝刷新失败';
-                log('系统', `账号 ${account.name} 第三方应用宝 code 刷新失败: ${safeRuntimeError(error)}`, {
-                        accountId: String(account.id),
-                });
-                return { ok: false, error: safeRuntimeError(error), source: 'yyb', kind: result.kind || (result.status === 401 || result.status === 403 ? 'configuration' : 'temporary') };
-            }
-            // 内置 YYB（走 yyb-go）
-            const store = require('../models/store');
-            const wxConfig = store.getUserWxConfig(account.userId);
-            const yybApiBase = String(process.env.YYB_API_URL || '').trim();
-            const yybApiKey = String(process.env.YYB_API_KEY || '').trim();
-            if (!yybApiBase || !yybApiKey) {
-                const error = '应用宝接口未配置';
-                log('系统', `账号 ${account.name} 应用宝接口未配置，启动已暂停`, {
-                    accountId: String(account.id),
-                });
-                return { ok: false, error, source: 'yyb', kind: 'configuration' };
-            }
-            // 规范化 apiBase：去掉尾部斜杠和可能误带的路径后缀
-            const rawBase = yybApiBase.replace(/\/+$/, '');
-            const base = rawBase.replace(/\/wxapp\/getCode$/i, '').replace(/\/wxapp$/i, '').replace(/\/accounts$/i, '');
-            const appId = (wxConfig && wxConfig.appId) || 'wx5306c5978fdb76e4';
-            const resp = await fetch(`${base}/wxapp/getCode`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${yybApiKey}`,
-                    ...require('../services/user-identity').trustedUserHeaders(account.userId),
-                },
-                body: JSON.stringify({ ref: account.yybOpenid, app_id: appId }),
-                signal: request.signal,
-            });
-            const data = await resp.json();
+            const { getPcManagerCode } = require('../services/pcmanager');
+            const wxConfig = require('../models/store').getUserWxConfig(account.userId);
+            const result = await getPcManagerCode({ account, appId: wxConfig?.appId, signal: request.signal });
             if (signal?.aborted) throw new LoginRecoveryError('取码已取消', 'cancelled', 410);
-            if (resp.ok !== false && data && data.code === 0 && typeof data.data?.result?.code === 'string' && data.data.result.code.trim()) {
-                log('系统', `账号 ${account.name} 应用宝 code 已自动刷新`, {
-                    accountId: String(account.id),
-                });
-                return { ok: true, code: String(data.data.result.code), source: 'yyb' };
+            if (result.ok && result.code) {
+                log('系统', `账号 ${account.name} 电脑管家 Code 已刷新`, { accountId: String(account.id) });
+                return result;
             }
-            const error = (data && data.msg) || '应用宝未返回 Code';
-            log('系统', `账号 ${account.name} 应用宝 code 刷新失败: ${safeRuntimeError(error)}`, {
-                accountId: String(account.id),
-                yybCode: data && data.code,
-            });
-            const status = Number(resp.ok === false ? resp.status : data?.code);
-            return { ok: false, error: safeRuntimeError(error), source: 'yyb',
-                kind: status === 409 ? 'rescan' : status === 401 || status === 403 ? 'configuration' : status === 429 ? 'busy' : 'temporary' };
-        } catch (e) {
+            log('系统', `账号 ${account.name} 电脑管家取码失败: ${safeRuntimeError(result.error)}`, { accountId: String(account.id) });
+            return { ...result, error: safeRuntimeError(result.error || '电脑管家取码失败') };
+        }
+        catch (error) {
             if (signal?.aborted) throw new LoginRecoveryError('取码已取消', 'cancelled', 410);
-            log('系统', `账号 ${account.name} 应用宝 code 刷新异常: ${safeRuntimeError(e.message)}`, {
-                accountId: String(account.id),
-            });
-            return { ok: false, error: safeRuntimeError(e.message || '应用宝 Code 刷新异常'), source: 'yyb', kind: request.signal.aborted ? 'timeout' : classifyLoginError(e) };
-        } finally {
+            log('系统', `账号 ${account.name} 电脑管家取码异常: ${safeRuntimeError(error.message)}`, { accountId: String(account.id) });
+            return { ok: false, error: safeRuntimeError(error.message || '电脑管家取码异常'), source: 'pcmanager', kind: request.signal.aborted ? 'timeout' : classifyLoginError(error) };
+        }
+        finally {
             request.close();
         }
     }
@@ -337,7 +277,7 @@ function createWorkerManager(deps) {
                     startingWorkers.delete(account.id);
                     // 取码失败同样退避重试，不依赖尚未创建的 Worker 上报断线。
                     // 保留失败诊断；不能调用 stopWorker，否则会把本次失败当作用户取消。
-                    if (!started && !start.cancelled && !workers[account.id] && (account.loginType === 'yyb' || isNativeQq(account))) {
+                    if (!started && !start.cancelled && !workers[account.id] && (account.loginType === 'pcmanager' || isNativeQq(account))) {
                         void scheduleReconnect(account.id, 'startup_failed', { stopCurrent: false });
                     }
                 }
@@ -364,10 +304,9 @@ function createWorkerManager(deps) {
             accountName: account.name
         });
 
-        // 应用宝账号：启动前自动刷新 code
-        if (!options.skipYybRefresh && account.loginType === 'yyb') {
-            const refreshed = await refreshYybCodeIfNeeded(account, { signal: start.controller.signal });
-            if (!refreshed.ok) throw Object.assign(new LoginRecoveryError(refreshed.error || '应用宝 Code 刷新失败，请重试启动', refreshed.kind), { startupCategory: 'credentials' });
+        if (!options.skipPcManagerRefresh && account.loginType === 'pcmanager') {
+            const refreshed = await refreshPcManagerCodeIfNeeded(account, { signal: start.controller.signal });
+            if (!refreshed.ok) throw Object.assign(new LoginRecoveryError(refreshed.error || '电脑管家 Code 刷新失败，请重试启动', refreshed.kind), { startupCategory: 'credentials' });
             if (start.cancelled || !isCurrent()) return false;
             freshCode = refreshed.code;
         }
@@ -608,19 +547,16 @@ function createWorkerManager(deps) {
     }
 
     function isNativeQq(account) {
-        return account?.platform === 'qq' && account.loginType !== 'yyb' && !account.yybOpenid;
+        return account?.platform === 'qq' && account.loginType !== 'pcmanager';
     }
 
     function reconnectLabel(account) {
-        return isNativeQq(account) ? 'QQ 原生登录态重连' : account?.loginType === 'yyb' ? '应用宝离线重连' : '账号重连';
+        return isNativeQq(account) ? 'QQ 原生登录态重连' : account?.loginType === 'pcmanager' ? '电脑管家离线重连' : '账号重连';
     }
 
     function resolveReconnectConfig(account) {
         if (isNativeQq(account)) {
             return { autoReconnect: !!account.qqLoginProfile && account.qqAutoReconnect !== false, source: 'qq' };
-        }
-        if (account.provider === 'thirdparty' && account.thirdparty?.autoReconnect !== undefined) {
-            return { autoReconnect: account.thirdparty.autoReconnect === true, source: 'account' };
         }
         return { autoReconnect: require('../models/store').getUserWxConfig(account.userId).autoReconnect === true, source: 'user' };
     }
@@ -968,7 +904,7 @@ function createWorkerManager(deps) {
         stopWorker,
         stopWorkerAndWait,
         restartWorker,
-        refreshYybCodeIfNeeded,
+        refreshPcManagerCodeIfNeeded,
         callWorkerApi
     };
 }

@@ -82,9 +82,9 @@ for (const change of ['stop', 'deleted', 'identity', 'code', 'proxy', 'became_on
   });
 }
 
-test('stopped, native QQ and YYB accounts never enter the legacy WX timer', async t => {
+test('stopped, native QQ and PCManager accounts never enter the legacy WX timer', async t => {
   const h = harness(t);
-  for (const patch of [{ autoStart: false }, { autoStart: true, platform: 'qq' }, { platform: 'wx', loginType: 'yyb' }]) {
+  for (const patch of [{ autoStart: false }, { autoStart: true, platform: 'qq' }, { platform: 'wx', loginType: 'pcmanager' }]) {
     Object.assign(h.accounts[0], patch); h.service.scheduleAccount('1');
     assert.equal(h.scheduler.has('refresh_1'), false);
     assert.equal(await h.service.refreshAccountCode('1', 'timer'), false);

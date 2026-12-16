@@ -71,7 +71,7 @@ test('revocation stops only the owner, keeps account configuration, and unban re
   h.accounts.push({ ...h.accounts[0], id: 'stopped', autoStart: false });
   const native = [], jobs = [];
   const monitor = createUserAccessMonitor({ userStore, provider: h.provider, logger,
-    yybRoutes: { async suspendUserState() {}, resumeUserState() {} },
+    pcManagerRoutes: { async suspendUserState() {}, resumeUserState() {} },
     qqLogin: { async suspendUser(id) { native.push(['stop', id]); }, resumeUser(id) { native.push(['resume', id]); } },
     cancelUserJobs: async (id, ids) => jobs.push([id, ids]), cleanupSessions() {},
   });
@@ -93,7 +93,7 @@ test('natural expiry is enforced without another HTTP request and monitoring clo
   userStore.updateUser(h.b.id, { expiresAt: Date.now() + 60000 });
   t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.now() });
   const monitor = createUserAccessMonitor({ userStore, provider: h.provider, logger,
-    yybRoutes: { async suspendUserState() {}, resumeUserState() {} },
+    pcManagerRoutes: { async suspendUserState() {}, resumeUserState() {} },
     qqLogin: { async suspendUser() {}, resumeUser() {} }, cancelUserJobs: async () => {}, cleanupSessions() {},
   });
   t.after(() => monitor.close()); monitor.start();

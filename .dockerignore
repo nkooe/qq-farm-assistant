@@ -2,6 +2,9 @@ node_modules
 dist
 .git
 .gitignore
+.env
+.env.*
+!.env.example
 *.md
 !UPDATE_README.md
 .idea
@@ -24,6 +27,7 @@ web/test-results/
 web/playwright-report/
 core/qq-login/native/
 core/data/capture-*
+yyb-go/resource/
 coverage
 .nyc_output
 *.tsbuildinfo

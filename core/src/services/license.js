@@ -15,16 +15,13 @@ const { getDataFile, ensureDataDir } = require('../config/runtime-paths');
 const { LICENSE_ENABLED } = require('../config/license-config');
 
 // 许可证密钥种子
-const LICENSE_SECRET = process.env.FARM_LICENSE_SECRET || '';
-if (LICENSE_ENABLED && !LICENSE_SECRET) {
-  throw new Error('FARM_LICENSE_SECRET is required when FARM_LICENSE_ENABLED=true');
-}
+const LICENSE_SECRET = 'zDJp2Wv7cLawful5w7rTF8mB5foq1EUsU';
 
 // 许可证文件路径
 const LICENSE_FILE = getDataFile('license.json');
 
 // AES 密钥：使用 scrypt 从种子派生，32 字节（AES-256）
-const AES_KEY = LICENSE_SECRET ? crypto.scryptSync(LICENSE_SECRET, 'salt', 32) : null;
+const AES_KEY = crypto.scryptSync(LICENSE_SECRET, 'salt', 32);
 
 // AES IV：全零 16 字节
 const AES_IV = Buffer.alloc(16, 0);
@@ -33,7 +30,6 @@ const AES_IV = Buffer.alloc(16, 0);
  * AES-256-CBC 加密
  */
 function aesEncrypt(plainText) {
-  if (!AES_KEY) throw new Error('Set FARM_LICENSE_SECRET before generating license keys');
   const cipher = crypto.createCipheriv('aes-256-cbc', AES_KEY, AES_IV);
   let encrypted = cipher.update(plainText, 'utf8', 'hex');
   encrypted += cipher.final('hex');

@@ -26,19 +26,19 @@ function harness(t, reconnect = {}, overrides = {}) {
   const config = { autoReconnect: false, ...reconnect };
   t.mock.method(store, 'getAccounts', () => ({ accounts }));
   t.mock.method(store, 'getUserWxConfig', () => config);
-  const envBefore = { url: process.env.YYB_API_URL, key: process.env.YYB_API_KEY };
-  process.env.YYB_API_URL = 'http://yyb.test';
-  process.env.YYB_API_KEY = 'test-token';
+  const envBefore = { url: process.env.PCMANAGER_API_URL, key: process.env.PCMANAGER_API_TOKEN };
+  process.env.PCMANAGER_API_URL = 'http://pcmanager.test';
+  process.env.PCMANAGER_API_TOKEN = 'test-token';
   t.after(() => {
-    if (envBefore.url === undefined) delete process.env.YYB_API_URL;
-    else process.env.YYB_API_URL = envBefore.url;
-    if (envBefore.key === undefined) delete process.env.YYB_API_KEY;
-    else process.env.YYB_API_KEY = envBefore.key;
+    if (envBefore.url === undefined) delete process.env.PCMANAGER_API_URL;
+    else process.env.PCMANAGER_API_URL = envBefore.url;
+    if (envBefore.key === undefined) delete process.env.PCMANAGER_API_TOKEN;
+    else process.env.PCMANAGER_API_TOKEN = envBefore.key;
   });
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
     const { ref } = JSON.parse(init.body);
     return new Promise(resolve => {
-      requests.set(ref, () => resolve({ json: async () => ({ code: 0, data: { result: { code: `code-${ref}` } } }) }));
+      requests.set(ref, () => resolve({ ok: true, status: 200, json: async () => ({ code: 0, data: { result: { code: `code-${ref}` } } }) }));
     });
   });
   const created = [];
@@ -134,16 +134,16 @@ for (const change of ['stopped', 'deleting']) {
   });
 }
 
-test('native QQ reconnection refreshes its own credentials with WX reconnect disabled and never calls YYB', async t => {
+test('native QQ reconnection refreshes its own credentials with WX reconnect disabled and never calls PCManager', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const messages = []; const saved = []; let refreshes = 0; let yybCalls = 0;
+  const messages = []; const saved = []; let refreshes = 0; let pcmanagerCalls = 0;
   const h = harness(t, { autoReconnect: false }, {
     refreshQqCode: async () => { refreshes++; return `fixture_QQ_FRESH_CODE_1234567${  refreshes}`; },
     addOrUpdateAccount: patch => saved.push(patch),
     log: (_tag, message) => messages.push(message),
     addAccountLog: (_action, message) => messages.push(message),
   });
-  t.mock.method(globalThis, 'fetch', async () => { yybCalls++; throw new Error('Must not call WX or YYB'); });
+  t.mock.method(globalThis, 'fetch', async () => { pcmanagerCalls++; throw new Error('Must not call WX or PCManager'); });
   const account = { autoStart: true, id: 'qq-1', name: 'QQ', userId: 1001, platform: 'qq', loginType: 'manual', qqLoginProfile: 'fixture-profile', uin: '12345678', code: 'old' };
   h.accounts.push(account);
   assert.equal(await h.manager.startWorker(account), true);
@@ -151,10 +151,10 @@ test('native QQ reconnection refreshes its own credentials with WX reconnect dis
   h.created[0].emit('message', { type: 'ws_error', code: 400, message: 1004 });
   assert.equal(h.manager.getWorkerRuntime('qq-1').state, 'reconnecting');
   t.mock.timers.tick(60000); await setImmediate();
-  assert.equal(refreshes, 2); assert.equal(yybCalls, 0); assert.equal(saved.length, 2);
+  assert.equal(refreshes, 2); assert.equal(pcmanagerCalls, 0); assert.equal(saved.length, 2);
   assert.equal(h.created[1].messages[0].config.code, 'fixture_QQ_FRESH_CODE_12345672');
   assert(messages.some(message => message.includes('QQ 原生登录态重连')));
-  assert(!messages.some(message => message.includes('应用宝')));
+  assert(!messages.some(message => message.includes('电脑管家')));
 });
 
 test('legacy QQ does not reuse a stale Code through the enabled WX reconnect queue', async t => {
@@ -166,7 +166,7 @@ test('legacy QQ does not reuse a stale Code through the enabled WX reconnect que
   h.created[0].emit('message', { type: 'ws_reconnect_failed', reason: 'heartbeat_timeout' });
   assert.equal(h.scheduler.has('reconnect_attempt_qq-1'), false);
   assert(messages.some(message => message.includes('QQ 扫码更新一次')));
-  assert(!messages.some(message => message.includes('应用宝')));
+  assert(!messages.some(message => message.includes('电脑管家')));
 });
 
 test('stopping a QQ credential refresh cancels it without persisting or starting a worker', async t => {
@@ -246,7 +246,7 @@ for (const platform of ['qq', 'wx']) {
     });
     t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ code: 0, data: { result: { code: `fresh-${++refreshes}` } } }) }));
     const account = { id: '1', userId: 1000, autoStart: true, platform,
-      ...(platform === 'qq' ? { qqLoginProfile: 'fixture' } : { loginType: 'yyb', yybOpenid: 'fixture' }) };
+      ...(platform === 'qq' ? { qqLoginProfile: 'fixture' } : { loginType: 'pcmanager', pcmanagerRef: 'fixture' }) };
     const other = { id: '2', userId: 1001, autoStart: true, platform: 'wx', loginType: 'manual', code: 'other' };
     h.accounts.push(account, other);
     await h.manager.startWorker(account);
@@ -309,16 +309,16 @@ test('a replaced worker cannot clear the current login state or pause the replac
 });
 
 for (const order of ['manual-first', 'startup-first']) {
-  test(`manual YYB refresh and automatic startup commit one shared result: ${order}`, async t => {
+  test(`manual PCManager refresh and automatic startup commit one shared result: ${order}`, async t => {
     const h = harness(t); let requests = 0; let finish;
-    const account = { autoStart: true, userId: 1000, id: 'shared-yyb', platform: 'wx', loginType: 'yyb', yybOpenid: 'shared', code: 'old' };
+    const account = { autoStart: true, userId: 1000, id: 'shared-pcmanager', platform: 'wx', loginType: 'pcmanager', pcmanagerRef: 'shared', code: 'old' };
     h.accounts.push(account);
     t.mock.method(globalThis, 'fetch', async () => { requests++; return new Promise(resolve => { finish = () => resolve({ ok: true, json: async () => ({ code: 0, data: { result: { code: 'shared-fresh' } } }) }); }); });
     const provider = createDataProvider({
       getAccountAccessRejection: () => null,
       workers: h.workers, globalLogs: [], accountLogs: [], getAccounts: () => ({ accounts: h.accounts }),
       store: { addOrUpdateAccount: patch => Object.assign(account, patch) },
-      getWorkerRuntime: h.manager.getWorkerRuntime, refreshYybCodeIfNeeded: h.manager.refreshYybCodeIfNeeded,
+      getWorkerRuntime: h.manager.getWorkerRuntime, refreshPcManagerCodeIfNeeded: h.manager.refreshPcManagerCodeIfNeeded,
       restartWorker: h.manager.restartWorker,
     });
     const tasks = [];
@@ -337,10 +337,10 @@ for (const order of ['manual-first', 'startup-first']) {
   });
 }
 
-test('repeating an accepted YYB start preserves the in-flight credential request', async t => {
+test('repeating an accepted PCManager start preserves the in-flight credential request', async t => {
   const loginRecovery = createLoginRecovery();
   const h = harness(t, {}, { loginRecovery });
-  const account = { id: 'repeat-start', userId: 1000, autoStart: true, platform: 'wx', loginType: 'yyb', yybOpenid: 'repeat', code: 'old' };
+  const account = { id: 'repeat-start', userId: 1000, autoStart: true, platform: 'wx', loginType: 'pcmanager', pcmanagerRef: 'repeat', code: 'old' };
   h.accounts.push(account);
   const provider = createDataProvider({
     getAccountAccessRejection: () => null,
@@ -492,18 +492,18 @@ test('busy QQ service uses the same bounded delay and a manual stop cancels furt
   assert.equal(h.scheduler.has('reconnect_attempt_qq-1'), false);
 });
 
-test('YYB explicit rescan response stops retries and never calls the credential watcher', async t => {
+test('PCManager explicit rescan response stops retries and never calls the credential watcher', async t => {
   const h = harness(t, { autoReconnect: true });
-  const account = { autoStart: true, userId: 1000, id: '1', loginType: 'yyb', yybOpenid: 'wx-a' }; h.accounts.push(account);
+  const account = { autoStart: true, userId: 1000, id: '1', loginType: 'pcmanager', pcmanagerRef: 'wx-a' }; h.accounts.push(account);
   t.mock.method(globalThis, 'fetch', async () => ({ ok: false, status: 409, json: async () => ({ code: 409, msg: 're-scan required' }) }));
   await h.manager.startWorker(account);
   assert.equal(h.manager.getWorkerRuntime('1').reconnect.state, 'needs_rescan');
   assert.equal(h.scheduler.has('credential_recovery'), false);
 });
 
-test('stopping a YYB request aborts the actual upstream signal', async t => {
+test('stopping a PCManager request aborts the actual upstream signal', async t => {
   const h = harness(t); let signal;
-  const account = { autoStart: true, userId: 1000, id: '1', loginType: 'yyb', yybOpenid: 'wx-a' }; h.accounts.push(account);
+  const account = { autoStart: true, userId: 1000, id: '1', loginType: 'pcmanager', pcmanagerRef: 'wx-a' }; h.accounts.push(account);
   t.mock.method(globalThis, 'fetch', async (_url, options) => { signal = options.signal; return new Promise(() => {}); });
   const pending = h.manager.startWorker(account);
   h.manager.stopWorker('1');
@@ -512,12 +512,12 @@ test('stopping a YYB request aborts the actual upstream signal', async t => {
 });
 
 for (const change of ['deleted', 'identity', 'proxy', 'code']) {
-  test(`YYB startup ignores a late credential after ${change}`, async t => {
+  test(`PCManager startup ignores a late credential after ${change}`, async t => {
     const h = harness(t);
-    const account = { autoStart: true, userId: 1000, id: '1', loginType: 'yyb', yybOpenid: 'wx-a', code: 'old' }; h.accounts.push({ ...account });
+    const account = { autoStart: true, userId: 1000, id: '1', loginType: 'pcmanager', pcmanagerRef: 'wx-a', code: 'old' }; h.accounts.push({ ...account });
     const pending = h.manager.startWorker(account);
     if (change === 'deleted') h.accounts.length = 0;
-    if (change === 'identity') h.accounts[0].yybOpenid = 'wx-b';
+    if (change === 'identity') h.accounts[0].pcmanagerRef = 'wx-b';
     if (change === 'proxy') h.accounts[0].proxyProfileId = 7;
     if (change === 'code') h.accounts[0].code = 'manual-new-code';
     h.requests.get('wx-a')();
@@ -526,9 +526,9 @@ for (const change of ['deleted', 'identity', 'proxy', 'code']) {
   });
 }
 
-test('concurrent starts of one YYB account create only one worker', async (t) => {
+test('concurrent starts of one PCManager account create only one worker', async (t) => {
   const h = harness(t);
-  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', platform: 'wx', loginType: 'yyb', yybOpenid: 'wx-a' };
+  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', platform: 'wx', loginType: 'pcmanager', pcmanagerRef: 'wx-a' };
   h.accounts.push(account);
   const first = h.manager.startWorker(account);
   const second = h.manager.startWorker({ ...account });
@@ -542,6 +542,7 @@ test('concurrent starts of one YYB account create only one worker', async (t) =>
   assert.equal(h.created[0].messages[0].config.platform, 'wx');
   assert.equal(h.created[0].messages[0].config.clientVersion, '1.15.0_qq');
   assert.equal(h.created[0].messages[0].config.wxClientVersion, '1.16.0_wx');
+  assert.equal(h.created[0].messages[0].config.platform, 'wx');
   assert.equal(h.manager.getWorkerRuntime('1').state, 'starting');
   h.workers['1'].status = { connection: { connected: true } };
   assert.equal(h.manager.getWorkerRuntime('1').state, 'online');
@@ -574,11 +575,11 @@ test('known friend updates reach the parent and failed storage writes do not cra
   assert.equal(worker.messages.length, before);
 });
 
-test('YYB refresh failure is visible and never starts a worker with a stale code', async (t) => {
+test('PCManager refresh failure is visible and never starts a worker with a stale code', async (t) => {
   const h = harness(t);
   t.mock.method(globalThis, 'fetch', async () => ({ json: async () => ({ code: 502, msg: 'proxy unavailable' }) }));
-  h.accounts.push({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a', code: 'stale' });
-  const started = await h.manager.startWorker({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a', code: 'stale' });
+  h.accounts.push({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a', code: 'stale' });
+  const started = await h.manager.startWorker({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a', code: 'stale' });
   assert.equal(started, false);
   assert.equal(h.created.length, 0);
   assert.equal(h.manager.getWorkerRuntime('1').state, 'failed');
@@ -587,12 +588,12 @@ test('YYB refresh failure is visible and never starts a worker with a stale code
   assert.equal(h.manager.getWorkerRuntime('1').state, 'stopped');
 });
 
-test('two YYB identities start independently and stopping A preserves B', async (t) => {
+test('two PCManager identities start independently and stopping A preserves B', async (t) => {
   const h = harness(t);
-  h.accounts.push({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' });
-  const first = h.manager.startWorker({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' });
-  h.accounts.push({ autoStart: true, userId: 1000, id: '2', name: 'B', loginType: 'yyb', yybOpenid: 'wx-b' });
-  const second = h.manager.startWorker({ autoStart: true, userId: 1000, id: '2', name: 'B', loginType: 'yyb', yybOpenid: 'wx-b' });
+  h.accounts.push({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' });
+  const first = h.manager.startWorker({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' });
+  h.accounts.push({ autoStart: true, userId: 1000, id: '2', name: 'B', loginType: 'pcmanager', pcmanagerRef: 'wx-b' });
+  const second = h.manager.startWorker({ autoStart: true, userId: 1000, id: '2', name: 'B', loginType: 'pcmanager', pcmanagerRef: 'wx-b' });
   h.requests.get('wx-b')();
   await second;
   assert.deepEqual(Object.keys(h.workers), ['2']);
@@ -608,8 +609,8 @@ test('runtime diagnostics hide upstream proxy credentials and tokens', async (t)
   const h = harness(t);
   const message = 'proxy handshake failed at socks5://user:secret-pass@proxy.test:1080?key=secret-key Bearer secret-token refresh_token=secret-refresh';
   t.mock.method(globalThis, 'fetch', async () => ({ json: async () => ({ code: 502, msg: message }) }));
-  h.accounts.push({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' });
-  await h.manager.startWorker({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' });
+  h.accounts.push({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' });
+  await h.manager.startWorker({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' });
   const runtime = h.manager.getWorkerRuntime('1');
   assert.equal(runtime.state, 'failed');
   assert.match(runtime.error, /proxy handshake failed/);
@@ -618,8 +619,8 @@ test('runtime diagnostics hide upstream proxy credentials and tokens', async (t)
 
 test('stopping an account during code refresh cancels its pending startup', async (t) => {
   const h = harness(t);
-  h.accounts.push({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' });
-  const pending = h.manager.startWorker({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' });
+  h.accounts.push({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' });
+  const pending = h.manager.startWorker({ autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' });
   h.manager.stopWorker('1');
   h.requests.get('wx-a')();
   assert.equal(await pending, false);
@@ -627,15 +628,18 @@ test('stopping an account during code refresh cancels its pending startup', asyn
   assert.deepEqual(Object.keys(h.workers), []);
 });
 
-test('YYB startup refresh failures retry until a fresh code is obtained', async (t) => {
+test('PCManager startup refresh failures retry until a fresh code is obtained', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = harness(t, { autoReconnect: true });
-  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a', code: 'stale' };
+  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a', code: 'stale' };
   h.accounts.push(account);
   let calls = 0;
-  t.mock.method(globalThis, 'fetch', async () => ({ json: async () => ++calls < 3
-    ? { code: 502, msg: 'refresh temporarily unavailable' }
-    : { code: 0, data: { result: { code: 'fresh-code' } } } }));
+  t.mock.method(globalThis, 'fetch', async () => {
+    const payload = ++calls < 3
+      ? { code: 502, msg: 'refresh temporarily unavailable' }
+      : { code: 0, data: { result: { code: 'fresh-code' } } };
+    return { ok: payload.code === 0, status: payload.code === 0 ? 200 : 502, json: async () => payload };
+  });
 
   const results = await Promise.all([h.manager.startWorker(account), h.manager.startWorker(account)]);
   assert.deepEqual(results, [false, false]);
@@ -659,10 +663,10 @@ test('YYB startup refresh failures retry until a fresh code is obtained', async 
   assert.equal(h.scheduler.has('reconnect_attempt_1'), false);
 });
 
-test('persistent YYB refresh failures continue fetching Code after the former third attempt', async t => {
+test('persistent PCManager refresh failures continue fetching Code after the former third attempt', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const h = harness(t, { autoReconnect: true }); let calls = 0;
-  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' };
+  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' };
   h.accounts.push(account);
   t.mock.method(globalThis, 'fetch', async () => {
     calls++;
@@ -697,14 +701,14 @@ for (const change of ['disabled', 'deleted', 'autostart_off', 'credentials', 'ac
     t.mock.timers.enable({ apis: ['setTimeout'] });
     let revoked = false;
     const h = harness(t, { autoReconnect: true }, { getAccountAccessRejection: () => revoked ? { error: 'expired' } : null });
-    const account = { autoStart: true, userId: 1000, id: '1', loginType: 'yyb', yybOpenid: 'wx-a' };
+    const account = { autoStart: true, userId: 1000, id: '1', loginType: 'pcmanager', pcmanagerRef: 'wx-a' };
     h.accounts.push(account); let calls = 0;
     t.mock.method(globalThis, 'fetch', async () => { calls++; return { json: async () => ({ code: 502, msg: 'temporary' }) }; });
     await h.manager.startWorker(account);
     if (change === 'disabled') h.config.autoReconnect = false;
     if (change === 'deleted') h.accounts.length = 0;
     if (change === 'autostart_off') account.autoStart = false;
-    if (change === 'credentials') account.yybOpenid = 'changed';
+    if (change === 'credentials') account.pcmanagerRef = 'changed';
     if (change === 'access_revoked') revoked = true;
     t.mock.timers.tick(60000); await setImmediate();
     assert.equal(calls, 1);
@@ -716,9 +720,9 @@ for (const change of ['disabled', 'deleted', 'autostart_off', 'credentials', 'ac
 test('game connection timeout and unexpected process exit re-enter Code recovery', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = harness(t, { autoReconnect: true }); let calls = 0;
-  const account = { autoStart: true, userId: 1000, id: '1', loginType: 'yyb', yybOpenid: 'wx-a' };
+  const account = { autoStart: true, userId: 1000, id: '1', loginType: 'pcmanager', pcmanagerRef: 'wx-a' };
   h.accounts.push(account);
-  t.mock.method(globalThis, 'fetch', async () => ({ json: async () => ({ code: 0, data: { result: { code: `fresh-${++calls}` } } }) }));
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, status: 200, json: async () => ({ code: 0, data: { result: { code: `fresh-${++calls}` } } }) }));
   await h.manager.startWorker(account);
   t.mock.timers.tick(90000); await setImmediate();
   assert.equal(h.manager.getWorkerRuntime('1').reconnect.attempt, 1);
@@ -767,7 +771,7 @@ test('offline reminder history waits for delivery and never claims a skipped rem
 test('stopping a failed account without a worker cancels its scheduled retry', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = harness(t, { autoReconnect: true });
-  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' };
+  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' };
   h.accounts.push(account);
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
@@ -804,7 +808,7 @@ test('offline auto deletion waits for the shared transaction and handles cleanup
 test('stop during an automatic refresh prevents further startup and retries', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = harness(t, { autoReconnect: true });
-  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' };
+  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' };
   h.accounts.push(account);
   t.mock.method(globalThis, 'fetch', async () => ({ json: async () => ({ code: 502, msg: 'refresh failed' }) }));
   await h.manager.startWorker(account);
@@ -824,7 +828,7 @@ test('stop during an automatic refresh prevents further startup and retries', as
 test('disabled reconnect, deleted accounts and changed settings prevent automatic starts', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = harness(t);
-  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a' };
+  const account = { autoStart: true, userId: 1000, id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a' };
   h.accounts.push(account);
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {

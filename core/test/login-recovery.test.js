@@ -10,7 +10,7 @@ test('same account requests share one operation while other accounts remain inde
   const first = recovery.run(account, 'qq', operation);
   const second = recovery.run({ ...account }, 'qq', operation);
   assert.equal(first, second);
-  assert.equal(await recovery.run({ id: '2' }, 'yyb', async () => 'other'), 'other');
+  assert.equal(await recovery.run({ id: '2' }, 'pcmanager', async () => 'other'), 'other');
   finish('private-code');
   assert.equal(await first, 'private-code');
   assert.equal(calls, 1);
@@ -35,7 +35,7 @@ test('cancelled calls settle even when an upstream ignores abort and cannot over
 
 test('failed result envelopes do not claim a successful credential refresh', async () => {
   const recovery = createLoginRecovery();
-  await recovery.run({ id: '1' }, 'yyb', async () => ({ ok: false, kind: 'rescan' }));
+  await recovery.run({ id: '1' }, 'pcmanager', async () => ({ ok: false, kind: 'rescan' }));
   assert.equal(recovery.getState('1').state, 'failed');
   assert.equal(recovery.getState('1').kind, 'rescan');
   assert.equal(recovery.getState('1').lastSuccessAt, null);
@@ -44,7 +44,7 @@ test('failed result envelopes do not claim a successful credential refresh', asy
 test('a confirmed game connection clears only that account failed login history', async () => {
   const recovery = createLoginRecovery();
   await recovery.run({ id: '1' }, 'qq', async () => ({ ok: false, kind: 'rescan' }));
-  await recovery.run({ id: '2' }, 'yyb', async () => ({ ok: false, kind: 'rescan' }));
+  await recovery.run({ id: '2' }, 'pcmanager', async () => ({ ok: false, kind: 'rescan' }));
   recovery.confirmConnected('1');
   assert.equal(recovery.getState('1'), null);
   assert.equal(recovery.getState('2').kind, 'rescan');
@@ -57,7 +57,7 @@ test('a confirmed game connection preserves successful and in-flight credential 
   recovery.confirmConnected('1');
   assert.deepEqual(recovery.getState('1'), success);
   let finish;
-  const pending = recovery.run({ id: '2' }, 'yyb', () => new Promise(resolve => { finish = resolve; }));
+  const pending = recovery.run({ id: '2' }, 'pcmanager', () => new Promise(resolve => { finish = resolve; }));
   recovery.confirmConnected('2');
   assert.equal(recovery.getState('2').state, 'requesting');
   finish('fresh');

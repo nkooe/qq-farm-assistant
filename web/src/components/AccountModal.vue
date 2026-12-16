@@ -11,26 +11,19 @@ const props = defineProps<{
   show: boolean
   editData?: any
   // 打开时默认选中的登录方式
-  defaultTab?: 'manual' | 'yyb' | 'qq'
-  // 更新已有应用宝账号时，禁止扫码后误新增其他微信身份
-  yybUpdateOnly?: boolean
+  defaultTab?: 'manual' | 'pcmanager' | 'qq'
+  // 更新已有电脑管家账号时，禁止扫码后误新增其他微信身份
+  pcmanagerUpdateOnly?: boolean
 }>()
 
 const emit = defineEmits(['close', 'saved', 'refresh'])
 const CODE_QUERY_RE = /[?&]code=([^&]+)/i
 
-type AccountTab = 'manual' | 'yyb' | 'qq'
-type YybLoginStage = 'idle' | 'creating' | 'pending' | 'scanned' | 'unknown' | 'authorized' | 'importing' | 'starting' | 'success' | 'expired' | 'error'
-type YybStartStatus = 'saved' | 'starting' | 'online' | 'failed' | 'reconnecting' | 'unconfirmed'
+type AccountTab = 'manual' | 'pcmanager' | 'qq'
+type PcManagerLoginStage = 'idle' | 'creating' | 'pending' | 'scanned' | 'unknown' | 'authorized' | 'importing' | 'starting' | 'success' | 'expired' | 'error'
+type PcManagerStartStatus = 'saved' | 'starting' | 'online' | 'failed' | 'reconnecting' | 'unconfirmed'
 
-interface YybAccountResult {
-  openid: string
-  nickname?: string
-  alias?: string
-  status?: string
-}
-
-interface YybProxyProfile {
+interface PcManagerProxyProfile {
   id: number
   name: string
   protocol?: 'http-connect' | 'socks5'
@@ -42,27 +35,28 @@ interface YybProxyProfile {
 const activeTab = ref<AccountTab>('manual')
 const loading = ref(false)
 const errorMessage = ref('')
-const yybAccountName = ref('')
-const yybStage = ref<YybLoginStage>('idle')
-const yybQrImage = ref('')
-const yybError = ref('')
-const yybPollErrCode = ref<number | null>(null)
-const yybSuccess = ref<{ accountId: string, name: string, isUpdate: boolean, status: YybStartStatus } | null>(null)
-const yybStartError = ref('')
-const yybProxyProfiles = ref<YybProxyProfile[]>([])
-const yybProxyMode = ref<'direct' | 'static'>('direct')
-const yybProxyProfileId = ref<number | null>(null)
-const yybProxyLoading = ref(false)
-const yybProxyReady = ref(false)
-const yybProxyError = ref('')
-let yybPollVersion = 0
-let yybPollController: AbortController | null = null
-let yybProxyLoadVersion = 0
-let yybAutoStartVersion = 0
-let yybProxyOptionsReady: Promise<void> = Promise.resolve()
-let yybCreateController: AbortController | null = null
-let yybRuntimeController: AbortController | null = null
-let yybProxyChangeTimer: ReturnType<typeof setTimeout> | null = null
+const pcmanagerAccountName = ref('')
+const pcmanagerStage = ref<PcManagerLoginStage>('idle')
+const pcmanagerQrImage = ref('')
+const pcmanagerError = ref('')
+const pcmanagerPollErrCode = ref<number | null>(null)
+const pcmanagerSuccess = ref<{ accountId: string, name: string, isUpdate: boolean, status: PcManagerStartStatus } | null>(null)
+const pcmanagerStartError = ref('')
+const pcmanagerProxyProfiles = ref<PcManagerProxyProfile[]>([])
+const pcmanagerProxyMode = ref<'direct' | 'static'>('direct')
+const pcmanagerProxyProfileId = ref<number | null>(null)
+const pcmanagerProxyLoading = ref(false)
+const pcmanagerProxyReady = ref(false)
+const pcmanagerProxyError = ref('')
+let pcmanagerPollVersion = 0
+let pcmanagerPollController: AbortController | null = null
+let pcmanagerSessionId = ''
+let pcmanagerProxyLoadVersion = 0
+let pcmanagerAutoStartVersion = 0
+let pcmanagerProxyOptionsReady: Promise<void> = Promise.resolve()
+let pcmanagerCreateController: AbortController | null = null
+let pcmanagerRuntimeController: AbortController | null = null
+let pcmanagerProxyChangeTimer: ReturnType<typeof setTimeout> | null = null
 
 const form = reactive({
   name: '',
@@ -70,15 +64,15 @@ const form = reactive({
   platform: 'qq' as 'qq' | 'wx',
 })
 
-const yybStatusText = computed(() => {
-  const labels: Record<YybLoginStage, string> = {
+const pcmanagerStatusText = computed(() => {
+  const labels: Record<PcManagerLoginStage, string> = {
     idle: '准备扫码',
     creating: '正在生成二维码',
     pending: '请使用微信扫码',
     scanned: '已扫码，请在手机确认',
-    unknown: yybPollErrCode.value === null
+    unknown: pcmanagerPollErrCode.value === null
       ? '状态查询中…'
-      : `状态查询中（${yybPollErrCode.value}）`,
+      : `状态查询中（${pcmanagerPollErrCode.value}）`,
     authorized: '授权成功，正在获取账号',
     importing: '正在保存账号',
     starting: '账号已保存，正在连接游戏',
@@ -86,14 +80,14 @@ const yybStatusText = computed(() => {
     expired: '二维码已失效',
     error: '扫码登录失败',
   }
-  return labels[yybStage.value]
+  return labels[pcmanagerStage.value]
 })
 
-const yybBusy = computed(() => ['creating', 'authorized', 'importing', 'starting'].includes(yybStage.value))
-const yybProxyLocked = computed(() => ['authorized', 'importing', 'starting'].includes(yybStage.value))
-const yybResultTitle = computed(() => {
-  const action = yybSuccess.value?.isUpdate ? '更新' : '添加'
-  const labels: Record<YybStartStatus, string> = {
+const pcmanagerBusy = computed(() => ['creating', 'authorized', 'importing', 'starting'].includes(pcmanagerStage.value))
+const pcmanagerProxyLocked = computed(() => ['authorized', 'importing', 'starting'].includes(pcmanagerStage.value))
+const pcmanagerResultTitle = computed(() => {
+  const action = pcmanagerSuccess.value?.isUpdate ? '更新' : '添加'
+  const labels: Record<PcManagerStartStatus, string> = {
     saved: `${action}成功，等待启动`,
     starting: `${action}成功，正在启动`,
     online: `${action}成功，已上线`,
@@ -101,10 +95,10 @@ const yybResultTitle = computed(() => {
     reconnecting: `${action}成功，等待重连`,
     unconfirmed: `${action}成功，状态待确认`,
   }
-  return labels[yybSuccess.value?.status || 'saved']
+  return labels[pcmanagerSuccess.value?.status || 'saved']
 })
-const yybResultStyle = computed(() => {
-  switch (yybSuccess.value?.status) {
+const pcmanagerResultStyle = computed(() => {
+  switch (pcmanagerSuccess.value?.status) {
     case 'online': return { background: 'rgba(22, 163, 74, 0.12)', color: '#16a34a' }
     case 'failed': return { background: 'rgba(220, 38, 38, 0.12)', color: '#dc2626' }
     case 'starting': return { background: 'rgba(37, 99, 235, 0.12)', color: '#2563eb' }
@@ -116,45 +110,48 @@ function getRequestError(error: any, fallback: string) {
   return String(error?.response?.data?.error || error?.response?.data?.message || error?.message || fallback)
 }
 
-function stopYybPolling() {
-  yybPollVersion += 1
-  yybPollController?.abort()
-  yybPollController = null
+function stopPcManagerPolling() {
+  pcmanagerPollVersion += 1
+  pcmanagerPollController?.abort()
+  pcmanagerPollController = null
 }
 
-function resetYybLogin() {
-  if (yybProxyChangeTimer !== null)
-    clearTimeout(yybProxyChangeTimer)
-  yybProxyChangeTimer = null
-  yybCreateController?.abort()
-  yybRuntimeController?.abort()
-  yybAutoStartVersion += 1
-  stopYybPolling()
-  yybStage.value = 'idle'
-  yybQrImage.value = ''
-  yybError.value = ''
-  yybPollErrCode.value = null
-  yybSuccess.value = null
-  yybStartError.value = ''
+function resetPcManagerLogin() {
+  const sessionId = pcmanagerSessionId
+  pcmanagerSessionId = ''
+  if (sessionId)
+    void api.post('/api/pcmanager/qr/cancel', { sessionId }, { skipErrorToast: true } as any).catch(() => {})
+  if (pcmanagerProxyChangeTimer !== null)
+    clearTimeout(pcmanagerProxyChangeTimer)
+  pcmanagerProxyChangeTimer = null
+  pcmanagerCreateController?.abort()
+  pcmanagerRuntimeController?.abort()
+  pcmanagerAutoStartVersion += 1
+  stopPcManagerPolling()
+  pcmanagerStage.value = 'idle'
+  pcmanagerQrImage.value = ''
+  pcmanagerError.value = ''
+  pcmanagerPollErrCode.value = null
+  pcmanagerSuccess.value = null
+  pcmanagerStartError.value = ''
 }
 
-async function loadYybProxyOptions() {
-  const version = ++yybProxyLoadVersion
-  yybProxyLoading.value = true
-  yybProxyReady.value = false
-  yybProxyError.value = ''
+async function loadPcManagerProxyOptions() {
+  const version = ++pcmanagerProxyLoadVersion
+  pcmanagerProxyLoading.value = true
+  pcmanagerProxyReady.value = false
+  pcmanagerProxyError.value = ''
   try {
-    const response = await api.get('/api/yyb/proxy-profiles')
-    if (version !== yybProxyLoadVersion)
+    const response = await api.get('/api/pcmanager/proxy-profiles')
+    if (version !== pcmanagerProxyLoadVersion)
       return
     if (response.data?.ok === false || !Array.isArray(response.data?.data))
       throw new Error('代理配置列表读取失败')
     let mode: 'direct' | 'static' = 'direct'
     let profileId: number | null = null
-    const openid = String(props.editData?.yybOpenid || '').trim()
-    if (openid) {
-      const settingResponse = await api.get('/api/yyb/account-proxy', { params: { ref: openid } })
-      if (version !== yybProxyLoadVersion)
+    if (props.editData?.id && props.editData?.loginType === 'pcmanager') {
+      const settingResponse = await api.get('/api/pcmanager/account-proxy', { params: { accountId: String(props.editData.id) } })
+      if (version !== pcmanagerProxyLoadVersion)
         return
       const setting = settingResponse.data?.data || {}
       if (settingResponse.data?.ok === false || !['direct', 'static'].includes(setting.mode))
@@ -162,50 +159,50 @@ async function loadYybProxyOptions() {
       mode = setting.mode
       profileId = Number(setting.proxy_profile_id) || null
     }
-    yybProxyProfiles.value = response.data.data
-    yybProxyMode.value = mode
-    yybProxyProfileId.value = profileId
-    yybProxyReady.value = true
+    pcmanagerProxyProfiles.value = response.data.data
+    pcmanagerProxyMode.value = mode
+    pcmanagerProxyProfileId.value = profileId
+    pcmanagerProxyReady.value = true
   }
   catch (error: any) {
-    if (version !== yybProxyLoadVersion)
+    if (version !== pcmanagerProxyLoadVersion)
       return
-    yybProxyError.value = getRequestError(error, '代理加载失败，请重试')
+    pcmanagerProxyError.value = getRequestError(error, '代理加载失败，请重试')
   }
   finally {
-    if (version === yybProxyLoadVersion)
-      yybProxyLoading.value = false
+    if (version === pcmanagerProxyLoadVersion)
+      pcmanagerProxyLoading.value = false
   }
 }
 
-async function startYybLoginWhenReady(version: number) {
-  await yybProxyOptionsReady
-  if (version !== yybAutoStartVersion || !props.show || activeTab.value !== 'yyb' || yybStage.value !== 'idle' || !yybProxyReady.value)
+async function startPcManagerLoginWhenReady(version: number) {
+  await pcmanagerProxyOptionsReady
+  if (version !== pcmanagerAutoStartVersion || !props.show || activeTab.value !== 'pcmanager' || pcmanagerStage.value !== 'idle' || !pcmanagerProxyReady.value)
     return
-  void startYybLogin()
+  void startPcManagerLogin()
 }
 
-function scheduleYybLogin() {
-  void startYybLoginWhenReady(yybAutoStartVersion)
+function schedulePcManagerLogin() {
+  void startPcManagerLoginWhenReady(pcmanagerAutoStartVersion)
 }
 
-async function retryYybProxyOptions() {
-  yybProxyOptionsReady = loadYybProxyOptions()
-  await yybProxyOptionsReady
-  scheduleYybLogin()
+async function retryPcManagerProxyOptions() {
+  pcmanagerProxyOptionsReady = loadPcManagerProxyOptions()
+  await pcmanagerProxyOptionsReady
+  schedulePcManagerLogin()
 }
 
-function changeYybProxy() {
-  if (yybProxyLocked.value || !yybProxyReady.value)
+function changePcManagerProxy() {
+  if (pcmanagerProxyLocked.value || !pcmanagerProxyReady.value)
     return
-  resetYybLogin()
-  yybProxyChangeTimer = setTimeout(() => {
-    yybProxyChangeTimer = null
-    scheduleYybLogin()
+  resetPcManagerLogin()
+  pcmanagerProxyChangeTimer = setTimeout(() => {
+    pcmanagerProxyChangeTimer = null
+    schedulePcManagerLogin()
   }, 300)
 }
 
-function waitYybRetry(signal: AbortSignal, delay: number) {
+function waitPcManagerRetry(signal: AbortSignal, delay: number) {
   return new Promise<void>((resolve) => {
     let timer: ReturnType<typeof setTimeout>
     const finish = () => {
@@ -220,27 +217,27 @@ function waitYybRetry(signal: AbortSignal, delay: number) {
   })
 }
 
-async function startSavedYybAccount(version = yybPollVersion, requestStart = true) {
-  const saved = yybSuccess.value
+async function startSavedPcManagerAccount(version = pcmanagerPollVersion, requestStart = true) {
+  const saved = pcmanagerSuccess.value
   if (!saved || saved.status === 'starting')
     return
-  yybRuntimeController?.abort()
+  pcmanagerRuntimeController?.abort()
   const controller = new AbortController()
-  yybRuntimeController = controller
+  pcmanagerRuntimeController = controller
   saved.status = 'starting'
-  yybStage.value = 'starting'
-  yybStartError.value = ''
-  const finish = (status: YybStartStatus, error = '') => {
+  pcmanagerStage.value = 'starting'
+  pcmanagerStartError.value = ''
+  const finish = (status: PcManagerStartStatus, error = '') => {
     saved.status = status
-    yybStage.value = status === 'online' ? 'success' : 'error'
-    yybStartError.value = error
+    pcmanagerStage.value = status === 'online' ? 'success' : 'error'
+    pcmanagerStartError.value = error
     emit('refresh', saved.accountId)
   }
   try {
     if (requestStart) {
       try {
         const response = await api.post(`/api/accounts/${encodeURIComponent(saved.accountId)}/start`, {}, { timeout: 15000, signal: controller.signal })
-        if (controller.signal.aborted || version !== yybPollVersion)
+        if (controller.signal.aborted || version !== pcmanagerPollVersion)
           return
         if (response.data?.ok !== true) {
           finish('failed', response.data?.error || '启动请求失败')
@@ -248,7 +245,7 @@ async function startSavedYybAccount(version = yybPollVersion, requestStart = tru
         }
       }
       catch (error: any) {
-        if (controller.signal.aborted || version !== yybPollVersion)
+        if (controller.signal.aborted || version !== pcmanagerPollVersion)
           return
         if (error?.response || !error?.request) {
           finish('failed', getRequestError(error, '启动请求失败'))
@@ -259,11 +256,11 @@ async function startSavedYybAccount(version = yybPollVersion, requestStart = tru
     }
     const deadline = Date.now() + 90000
     while (true) {
-      if (controller.signal.aborted || version !== yybPollVersion || !props.show)
+      if (controller.signal.aborted || version !== pcmanagerPollVersion || !props.show)
         return
       try {
         const { data } = await api.get(`/api/accounts/${encodeURIComponent(saved.accountId)}/runtime`, { timeout: 8000, signal: controller.signal })
-        if (controller.signal.aborted || version !== yybPollVersion)
+        if (controller.signal.aborted || version !== pcmanagerPollVersion)
           return
         if (data?.ok !== true)
           throw new Error(data?.error || '无法读取启动状态')
@@ -293,140 +290,99 @@ async function startSavedYybAccount(version = yybPollVersion, requestStart = tru
         finish('unconfirmed', '连接超时，请在账号列表查看')
         return
       }
-      await waitYybRetry(controller.signal, 2000)
+      await waitPcManagerRetry(controller.signal, 2000)
     }
   }
   catch (error: any) {
-    if (controller.signal.aborted || version !== yybPollVersion)
+    if (controller.signal.aborted || version !== pcmanagerPollVersion)
       return
     finish('unconfirmed', getRequestError(error, '启动状态查询失败'))
   }
 }
 
-async function importYybAccount(sessionId: string, version: number) {
-  if (version !== yybPollVersion)
+async function importPcManagerAccount(sessionId: string, version: number) {
+  if (version !== pcmanagerPollVersion)
     return
-  yybStage.value = 'authorized'
-
-  const confirmResponse = await api.post('/api/yyb/qr/confirm', { sessionId }, { timeout: 60000 })
-  if (version !== yybPollVersion)
+  pcmanagerStage.value = 'authorized'
+  pcmanagerStage.value = 'importing'
+  const confirmResponse = await api.post('/api/pcmanager/qr/confirm', {
+    sessionId,
+    accountId: props.editData?.id ? String(props.editData.id) : undefined,
+    name: pcmanagerAccountName.value.trim(),
+  }, { timeout: 90000, skipErrorToast: true } as any)
+  if (version !== pcmanagerPollVersion)
     return
-  const yybAccount = confirmResponse.data?.data as YybAccountResult | undefined
-  const openid = String(yybAccount?.openid || '').trim()
-  if (!openid)
-    throw new Error('应用宝未返回 openid')
-  const expectedOpenid = String(props.editData?.yybOpenid || '').trim()
-  if (props.yybUpdateOnly && expectedOpenid && openid !== expectedOpenid)
-    throw new Error('账号不符，请用原微信扫码')
-
-  yybStage.value = 'importing'
-  const codeResponse = await api.post('/api/yyb/getcode', { openid }, { timeout: 60000 })
-  if (version !== yybPollVersion)
-    return
-  const code = String(codeResponse.data?.data?.code || '').trim()
-  if (!code)
-    throw new Error('应用宝未返回登录 Code')
-
-  const accountsResponse = await api.get('/api/accounts')
-  if (version !== yybPollVersion)
-    return
-  const accounts = Array.isArray(accountsResponse.data?.data?.accounts)
-    ? accountsResponse.data.data.accounts
-    : []
-  // Match the scanned identity, never the record currently open for editing.
-  const matchedAccount = accounts.find((account: any) =>
-    account.provider !== 'thirdparty' && String(account.yybOpenid || '').trim() === openid,
-  )
-  const enteredName = yybAccountName.value.trim()
-  const inheritedEditName = props.editData
-    && enteredName === String(props.editData.name || '').trim()
-    && String(matchedAccount?.id || '') !== String(props.editData.id)
-  const accountName = (inheritedEditName ? '' : enteredName)
-    || String(matchedAccount?.name || yybAccount?.nickname || yybAccount?.alias || '').trim()
-    || `应用宝账号 ${openid.slice(-6)}`
-
-  const saveResponse = await api.post('/api/accounts', {
-    ...(matchedAccount?.id ? { id: matchedAccount.id } : {}),
-    name: accountName,
-    code,
-    platform: 'wx',
-    loginType: 'yyb',
-    provider: 'builtin',
-    yybOpenid: openid,
-    autoStart: true,
-  })
-  if (!saveResponse.data?.ok)
-    throw new Error(saveResponse.data?.error || '保存应用宝账号失败')
-  if (version !== yybPollVersion)
-    return
-
-  const savedAccounts = Array.isArray(saveResponse.data?.data?.accounts)
-    ? saveResponse.data.data.accounts
-    : []
-  const savedAccount = matchedAccount?.id
-    ? savedAccounts.find((account: any) => String(account.id) === String(matchedAccount.id))
-    : savedAccounts.find((account: any) =>
-        account.provider !== 'thirdparty' && String(account.yybOpenid || '').trim() === openid,
-      )
-  const accountId = String(savedAccount?.id || matchedAccount?.id || '')
+  const result = confirmResponse.data?.data || {}
+  const accountId = String(result.id || '')
   if (!accountId)
-    throw new Error('账号已保存，但未能确认账号 ID')
+    throw new Error(confirmResponse.data?.error || '电脑管家账号保存失败')
+  pcmanagerSessionId = ''
 
-  yybSuccess.value = {
+  pcmanagerSuccess.value = {
     accountId,
-    name: accountName,
-    isUpdate: !!matchedAccount,
+    name: String(result.name || pcmanagerAccountName.value || props.editData?.name || '电脑管家账号'),
+    isUpdate: result.isUpdate === true,
     status: 'saved',
   }
-  yybQrImage.value = ''
+  pcmanagerQrImage.value = ''
   emit('refresh', accountId)
-  // Saving with autoStart already starts or restarts this account on the server.
-  await startSavedYybAccount(version, false)
+  // The server saved the account and queued startup after obtaining a fresh code.
+  await startSavedPcManagerAccount(version, false)
 }
 
-async function pollYybLogin(sessionId: string, version: number) {
+async function pollPcManagerLogin(sessionId: string, version: number) {
   let failures = 0
   while (true) {
-    if (version !== yybPollVersion || !props.show || activeTab.value !== 'yyb')
+    if (version !== pcmanagerPollVersion || !props.show || activeTab.value !== 'pcmanager')
       return
 
     const controller = new AbortController()
-    yybPollController = controller
+    pcmanagerPollController = controller
     try {
-      const response = await api.post('/api/yyb/qr/poll', { sessionId }, {
+      const response = await api.post('/api/pcmanager/qr/poll', { sessionId }, {
         timeout: 70000,
         signal: controller.signal,
-      })
-      if (version !== yybPollVersion)
+        skipErrorToast: true,
+      } as any)
+      if (version !== pcmanagerPollVersion)
         return
       failures = 0
-      yybError.value = ''
+      pcmanagerError.value = ''
 
       const status = String(response.data?.data?.status || 'unknown')
       const rawErrCode = response.data?.data?.errcode
-      yybPollErrCode.value = typeof rawErrCode === 'number' ? rawErrCode : null
+      pcmanagerPollErrCode.value = typeof rawErrCode === 'number' ? rawErrCode : null
       if (status === 'authorized' || status === 'confirmed') {
-        await importYybAccount(sessionId, version)
+        await importPcManagerAccount(sessionId, version)
         return
       }
       if (status === 'expired' || status === 'cancelled') {
-        yybStage.value = 'expired'
-        yybError.value = status === 'cancelled' ? '已在手机端取消，请重新生成二维码' : '微信确认二维码已过期，请重新生成'
+        pcmanagerStage.value = 'expired'
+        pcmanagerQrImage.value = ''
+        pcmanagerSessionId = ''
+        pcmanagerError.value = status === 'cancelled' ? '已在手机端取消，请重新生成二维码' : '微信确认二维码已过期，请重新生成'
         return
       }
-      yybStage.value = status === 'scanned' ? 'scanned' : status === 'pending' ? 'pending' : 'unknown'
+      pcmanagerStage.value = status === 'scanned' ? 'scanned' : status === 'pending' ? 'pending' : 'unknown'
     }
     catch (error: any) {
-      if (error?.code === 'ERR_CANCELED' || version !== yybPollVersion)
+      if (error?.code === 'ERR_CANCELED' || version !== pcmanagerPollVersion)
         return
+      if ([404, 410].includes(error?.response?.status)) {
+        pcmanagerStage.value = 'expired'
+        pcmanagerQrImage.value = ''
+        pcmanagerSessionId = ''
+        pcmanagerError.value = '二维码已失效，请重新生成'
+        return
+      }
       const transient = !error?.response || error.response.status >= 500
-      if (!['authorized', 'importing'].includes(yybStage.value) && transient && ++failures <= 3) {
-        yybStage.value = 'unknown'
-        yybPollErrCode.value = null
+      if (!['authorized', 'importing'].includes(pcmanagerStage.value) && transient && ++failures <= 3) {
+        pcmanagerStage.value = 'unknown'
+        pcmanagerPollErrCode.value = null
       }
       else {
-        yybStage.value = 'error'
-        yybError.value = getRequestError(error, '查询扫码状态失败，请重试')
+        pcmanagerStage.value = 'error'
+        pcmanagerError.value = getRequestError(error, '查询扫码状态失败，请重试')
         return
       }
     }
@@ -447,39 +403,41 @@ async function pollYybLogin(sessionId: string, version: number) {
   }
 }
 
-async function startYybLogin() {
-  if (!yybProxyReady.value || yybProxyLoading.value)
+async function startPcManagerLogin() {
+  if (!pcmanagerProxyReady.value || pcmanagerProxyLoading.value)
     return
-  if (yybProxyMode.value === 'static' && !yybProxyProfileId.value) {
-    yybStage.value = 'error'
-    yybError.value = '请选择静态代理配置后再生成二维码'
+  if (pcmanagerProxyMode.value === 'static' && !pcmanagerProxyProfileId.value) {
+    pcmanagerStage.value = 'error'
+    pcmanagerError.value = '请选择静态代理配置后再生成二维码'
     return
   }
-  resetYybLogin()
-  yybStage.value = 'creating'
+  resetPcManagerLogin()
+  pcmanagerStage.value = 'creating'
   const controller = new AbortController()
-  yybCreateController = controller
-  const version = yybPollVersion
+  pcmanagerCreateController = controller
+  const version = pcmanagerPollVersion
   try {
-    const response = await api.post('/api/yyb/qr/create', {
-      proxyMode: yybProxyMode.value,
-      proxyProfileId: yybProxyMode.value === 'static' ? yybProxyProfileId.value : null,
-    }, { timeout: 60000, signal: controller.signal })
+    const response = await api.post('/api/pcmanager/qr/create', {
+      proxyMode: pcmanagerProxyMode.value,
+      proxyProfileId: pcmanagerProxyMode.value === 'static' ? pcmanagerProxyProfileId.value : null,
+      accountId: props.editData?.id ? String(props.editData.id) : undefined,
+    }, { timeout: 60000, signal: controller.signal, skipErrorToast: true } as any)
     const sessionId = String(response.data?.data?.session_id || '').trim()
     const image = String(response.data?.data?.image_base64 || '').trim()
     if (!sessionId || !image)
-      throw new Error('应用宝未返回有效二维码')
-    if (version !== yybPollVersion)
+      throw new Error('电脑管家未返回有效二维码')
+    if (version !== pcmanagerPollVersion)
       return
-    yybQrImage.value = image
-    yybStage.value = 'pending'
-    void pollYybLogin(sessionId, version)
+    pcmanagerSessionId = sessionId
+    pcmanagerQrImage.value = image
+    pcmanagerStage.value = 'pending'
+    void pollPcManagerLogin(sessionId, version)
   }
   catch (error: any) {
-    if (error?.code === 'ERR_CANCELED' || version !== yybPollVersion)
+    if (error?.code === 'ERR_CANCELED' || version !== pcmanagerPollVersion)
       return
-    yybStage.value = 'error'
-    yybError.value = getRequestError(error, '生成应用宝二维码失败，请确认服务已启动')
+    pcmanagerStage.value = 'error'
+    pcmanagerError.value = getRequestError(error, '生成电脑管家二维码失败，请确认服务已启动')
   }
 }
 
@@ -550,38 +508,38 @@ async function submitManual() {
 }
 
 function close() {
-  resetYybLogin()
+  resetPcManagerLogin()
   emit('close')
 }
 
 watch(() => props.show, (newVal) => {
   if (newVal) {
     errorMessage.value = ''
-    yybAccountName.value = props.editData?.name || ''
-    resetYybLogin()
-    yybProxyOptionsReady = loadYybProxyOptions()
+    pcmanagerAccountName.value = props.editData?.name || ''
+    resetPcManagerLogin()
+    pcmanagerProxyOptionsReady = loadPcManagerProxyOptions()
     form.name = props.editData?.name || ''
     form.code = props.editData?.code || ''
     form.platform = props.editData?.platform || 'qq'
-    activeTab.value = props.defaultTab || 'manual'
-    if (activeTab.value === 'yyb')
-      scheduleYybLogin()
+    activeTab.value = props.defaultTab || (props.editData?.loginType === 'pcmanager' ? 'pcmanager' : 'manual')
+    if (activeTab.value === 'pcmanager')
+      schedulePcManagerLogin()
   }
   else {
-    resetYybLogin()
+    resetPcManagerLogin()
   }
 })
 
 watch(activeTab, (tab) => {
-  if (tab === 'yyb')
-    scheduleYybLogin()
+  if (tab === 'pcmanager')
+    schedulePcManagerLogin()
   else
-    resetYybLogin()
+    resetPcManagerLogin()
 })
 
 onBeforeUnmount(() => {
-  resetYybLogin()
-  yybProxyLoadVersion += 1
+  resetPcManagerLogin()
+  pcmanagerProxyLoadVersion += 1
 })
 </script>
 
@@ -632,73 +590,73 @@ onBeforeUnmount(() => {
           <button
             type="button"
             role="tab"
-            :aria-selected="activeTab === 'yyb'"
+            :aria-selected="activeTab === 'pcmanager'"
             class="min-h-11 flex-1 whitespace-nowrap px-1 text-center text-xs font-medium transition-colors sm:text-sm"
-            :class="activeTab === 'yyb' ? 'border-b-2' : 'opacity-60'"
+            :class="activeTab === 'pcmanager' ? 'border-b-2' : 'opacity-60'"
             :style="{
-              color: activeTab === 'yyb' ? 'var(--theme-primary)' : 'var(--theme-text)',
+              color: activeTab === 'pcmanager' ? 'var(--theme-primary)' : 'var(--theme-text)',
               borderColor: 'var(--theme-primary)',
             }"
-            @click="activeTab = 'yyb'"
+            @click="activeTab = 'pcmanager'"
           >
-            应用宝扫码
+            电脑管家扫码
           </button>
         </div>
 
         <QqScanLogin v-if="show && activeTab === 'qq' && !editData" @saved="(accountId: string) => emit('refresh', accountId)" @close="close" />
 
-        <div v-if="activeTab === 'yyb'" class="space-y-4">
-          <template v-if="yybSuccess">
+        <div v-if="activeTab === 'pcmanager'" class="space-y-4">
+          <template v-if="pcmanagerSuccess">
             <div class="flex flex-col items-center gap-3 py-4">
-              <div class="h-16 w-16 flex items-center justify-center rounded-full" :style="yybResultStyle" aria-hidden="true">
-                <span class="text-4xl" :class="yybSuccess.status === 'online' ? 'i-carbon-checkmark-filled' : yybSuccess.status === 'starting' ? 'i-svg-spinners-ring-resize animate-spin' : 'i-carbon-warning-alt-filled'" />
+              <div class="h-16 w-16 flex items-center justify-center rounded-full" :style="pcmanagerResultStyle" aria-hidden="true">
+                <span class="text-4xl" :class="pcmanagerSuccess.status === 'online' ? 'i-carbon-checkmark-filled' : pcmanagerSuccess.status === 'starting' ? 'i-svg-spinners-ring-resize animate-spin' : 'i-carbon-warning-alt-filled'" />
               </div>
               <div class="text-center">
                 <div role="status" aria-live="polite" class="text-base font-semibold" :style="{ color: 'var(--theme-text)' }">
-                  {{ yybResultTitle }}
+                  {{ pcmanagerResultTitle }}
                 </div>
                 <div class="mt-1 break-all text-sm opacity-70" :style="{ color: 'var(--theme-text)' }">
-                  {{ yybSuccess.name }}
+                  {{ pcmanagerSuccess.name }}
                 </div>
               </div>
             </div>
 
-            <div v-if="yybStartError" role="alert" class="rounded-lg p-3 text-sm" :style="yybResultStyle">
-              原因：{{ yybStartError }}
+            <div v-if="pcmanagerStartError" role="alert" class="rounded-lg p-3 text-sm" :style="pcmanagerResultStyle">
+              原因：{{ pcmanagerStartError }}
             </div>
 
             <div class="flex flex-wrap justify-end gap-2 pt-1">
-              <BaseButton v-if="yybSuccess.status !== 'online'" variant="primary" :loading="yybSuccess.status === 'starting'" @click="startSavedYybAccount(yybPollVersion, yybSuccess.status !== 'unconfirmed')">
-                {{ yybSuccess.status === 'starting' ? '正在连接游戏' : yybSuccess.status === 'unconfirmed' ? '刷新状态' : yybSuccess.status === 'reconnecting' ? '立即重试' : '重试启动' }}
+              <BaseButton v-if="pcmanagerSuccess.status !== 'online'" variant="primary" :loading="pcmanagerSuccess.status === 'starting'" @click="startSavedPcManagerAccount(pcmanagerPollVersion, pcmanagerSuccess.status !== 'unconfirmed')">
+                {{ pcmanagerSuccess.status === 'starting' ? '正在连接游戏' : pcmanagerSuccess.status === 'unconfirmed' ? '刷新状态' : pcmanagerSuccess.status === 'reconnecting' ? '立即重试' : '重试启动' }}
               </BaseButton>
-              <BaseButton :variant="yybSuccess.status === 'online' ? 'primary' : 'outline'" @click="close">
-                {{ yybSuccess.status === 'online' ? '完成' : yybSuccess.status === 'starting' ? '关闭（后台继续启动）' : '关闭' }}
+              <BaseButton :variant="pcmanagerSuccess.status === 'online' ? 'primary' : 'outline'" @click="close">
+                {{ pcmanagerSuccess.status === 'online' ? '完成' : pcmanagerSuccess.status === 'starting' ? '关闭（后台继续启动）' : '关闭' }}
               </BaseButton>
             </div>
           </template>
 
           <template v-else>
             <div
-              v-if="yybUpdateOnly"
+              v-if="pcmanagerUpdateOnly"
               class="border border-blue-200 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800 leading-5 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-200"
             >
               请用原微信扫码。
             </div>
             <BaseInput
-              v-model="yybAccountName"
+              v-model="pcmanagerAccountName"
               label="账号备注（可选）"
               placeholder="留空则使用微信昵称"
-              :disabled="yybProxyLocked"
+              :disabled="pcmanagerProxyLocked"
             />
 
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label class="block">
                 <span class="mb-1.5 block text-sm font-medium" :style="{ color: 'var(--theme-text)' }">连接模式</span>
                 <select
-                  v-model="yybProxyMode"
-                  :disabled="yybProxyLoading || !yybProxyReady || yybProxyLocked"
+                  v-model="pcmanagerProxyMode"
+                  :disabled="pcmanagerProxyLoading || !pcmanagerProxyReady || pcmanagerProxyLocked"
                   class="min-h-11 w-full border border-gray-200 rounded-lg bg-transparent px-3 text-sm outline-none disabled:cursor-not-allowed dark:border-gray-700 disabled:opacity-50"
-                  @change="changeYybProxy"
+                  @change="changePcManagerProxy"
                 >
                   <option value="direct">直连</option>
                   <option value="static">静态代理</option>
@@ -707,22 +665,22 @@ onBeforeUnmount(() => {
               <label class="block">
                 <span class="mb-1.5 block text-sm font-medium" :style="{ color: 'var(--theme-text)' }">代理配置</span>
                 <select
-                  v-model.number="yybProxyProfileId"
-                  :disabled="yybProxyMode !== 'static' || yybProxyLoading || !yybProxyReady || yybProxyLocked"
+                  v-model.number="pcmanagerProxyProfileId"
+                  :disabled="pcmanagerProxyMode !== 'static' || pcmanagerProxyLoading || !pcmanagerProxyReady || pcmanagerProxyLocked"
                   class="min-h-11 w-full border border-gray-200 rounded-lg bg-transparent px-3 text-sm outline-none disabled:cursor-not-allowed dark:border-gray-700 disabled:opacity-50"
-                  @change="changeYybProxy"
+                  @change="changePcManagerProxy"
                 >
-                  <option :value="null">{{ yybProxyProfiles.length ? '请选择代理' : '请先到代理设置添加' }}</option>
-                  <option v-for="profile in yybProxyProfiles" :key="profile.id" :value="profile.id">
+                  <option :value="null">{{ pcmanagerProxyProfiles.length ? '请选择代理' : '请先到代理设置添加' }}</option>
+                  <option v-for="profile in pcmanagerProxyProfiles" :key="profile.id" :value="profile.id">
                     {{ profile.name }}<template v-if="!profile.redacted && profile.host && profile.port">（{{ profile.host }}:{{ profile.port }}）</template>
                   </option>
                 </select>
               </label>
             </div>
 
-            <div v-if="yybProxyError" role="alert" class="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">
-              <p>{{ yybProxyError }}</p>
-              <BaseButton variant="outline" class="mt-2" :loading="yybProxyLoading" @click="retryYybProxyOptions">
+            <div v-if="pcmanagerProxyError" role="alert" class="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">
+              <p>{{ pcmanagerProxyError }}</p>
+              <BaseButton variant="outline" class="mt-2" :loading="pcmanagerProxyLoading" @click="retryPcManagerProxyOptions">
                 重试加载
               </BaseButton>
             </div>
@@ -731,17 +689,17 @@ onBeforeUnmount(() => {
             </div>
 
             <div
-              v-if="yybError"
+              v-if="pcmanagerError"
               role="alert"
               class="rounded-lg bg-red-50 p-3 text-sm text-red-700 leading-6 dark:bg-red-900/20 dark:text-red-300"
             >
-              {{ yybError }}
+              {{ pcmanagerError }}
             </div>
 
-            <div v-if="yybQrImage" class="mx-auto aspect-square max-w-60 w-full overflow-hidden border border-gray-200 rounded-lg bg-white p-2 dark:border-gray-700">
+            <div v-if="pcmanagerQrImage" class="mx-auto aspect-square max-w-60 w-full overflow-hidden border border-gray-200 rounded-lg bg-white p-2 dark:border-gray-700">
               <img
-                :src="yybQrImage"
-                alt="应用宝微信登录二维码"
+                :src="pcmanagerQrImage"
+                alt="电脑管家微信登录二维码"
                 class="h-full w-full object-contain"
                 width="224"
                 height="224"
@@ -750,7 +708,7 @@ onBeforeUnmount(() => {
             <div v-else class="mx-auto aspect-square max-w-60 w-full flex items-center justify-center border border-gray-200 rounded-lg bg-gray-50 dark:border-gray-700 dark:bg-gray-800">
               <span
                 class="text-5xl"
-                :class="yybBusy ? 'i-svg-spinners-ring-resize animate-spin' : 'i-carbon-qr-code'"
+                :class="pcmanagerBusy ? 'i-svg-spinners-ring-resize animate-spin' : 'i-carbon-qr-code'"
                 :style="{ color: 'var(--theme-primary)' }"
               />
             </div>
@@ -759,17 +717,17 @@ onBeforeUnmount(() => {
               aria-live="polite"
               class="min-h-11 flex items-center justify-center gap-2 rounded-lg px-3 text-center text-sm font-medium"
               :style="{
-                backgroundColor: yybStage === 'unknown'
+                backgroundColor: pcmanagerStage === 'unknown'
                   ? 'color-mix(in srgb, #d97706 12%, transparent)'
                   : 'color-mix(in srgb, var(--theme-primary) 10%, transparent)',
                 color: 'var(--theme-text)',
               }"
             >
-              <span v-if="yybStage === 'scanned'" class="i-carbon-mobile-check" :style="{ color: 'var(--theme-primary)' }" />
-              <span v-else-if="yybStage === 'unknown'" class="i-carbon-warning-alt" style="color: #b45309" />
-              <span v-else-if="yybBusy" class="i-svg-spinners-ring-resize animate-spin" :style="{ color: 'var(--theme-primary)' }" />
+              <span v-if="pcmanagerStage === 'scanned'" class="i-carbon-mobile-check" :style="{ color: 'var(--theme-primary)' }" />
+              <span v-else-if="pcmanagerStage === 'unknown'" class="i-carbon-warning-alt" style="color: #b45309" />
+              <span v-else-if="pcmanagerBusy" class="i-svg-spinners-ring-resize animate-spin" :style="{ color: 'var(--theme-primary)' }" />
               <span v-else class="i-carbon-scan" :style="{ color: 'var(--theme-primary)' }" />
-              <span>{{ yybStatusText }}</span>
+              <span>{{ pcmanagerStatusText }}</span>
             </div>
 
             <div class="flex flex-wrap justify-end gap-2 pt-1">
@@ -778,12 +736,12 @@ onBeforeUnmount(() => {
               </BaseButton>
               <BaseButton
                 variant="primary"
-                :loading="yybBusy || yybProxyLoading"
-                :disabled="!yybProxyReady"
-                @click="startYybLogin"
+                :loading="pcmanagerBusy || pcmanagerProxyLoading"
+                :disabled="!pcmanagerProxyReady"
+                @click="startPcManagerLogin"
               >
-                <span v-if="yybStage !== 'idle'" class="i-carbon-renew mr-1" />
-                {{ yybStage === 'idle' ? '准备二维码…' : '重新生成' }}
+                <span v-if="pcmanagerStage !== 'idle'" class="i-carbon-renew mr-1" />
+                {{ pcmanagerStage === 'idle' ? '准备二维码…' : '重新生成' }}
               </BaseButton>
             </div>
           </template>

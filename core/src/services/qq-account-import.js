@@ -7,7 +7,7 @@ function getQqUpdateTarget(provider, userId, targetAccountId, role) {
   const account = (provider.getAccounts().accounts || []).find(a => String(a.id) === String(targetAccountId) && (role === 'admin' || a.userId === userId));
   if (!account) throw new QqScanError('更新账号不存在或无权访问', 404);
   if (account.deleting) throw new QqScanError('账号正在删除，请等待清理完成', 409);
-  if (account.platform !== 'qq' || account.yybOpenid || account.loginType === 'yyb') throw new QqScanError('此账号不支持 QQ 扫码更新，请使用原登录方式', 409);
+  if (account.platform !== 'qq' || account.pcmanagerRef || account.loginType === 'pcmanager') throw new QqScanError('此账号不支持 QQ 原生扫码更新，请使用电脑管家登录', 409);
   if (!(account.uin || account.qq)) throw new QqScanError('原账号缺少可核验的身份信息，请先手动更新 Code 并登录一次', 409);
   return account;
 }

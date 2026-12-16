@@ -16,7 +16,7 @@ const cookieName = "yyb_go_session"
 var (
 	adminUser = os.Getenv("YYB_ADMIN_USER")
 	adminPass = os.Getenv("YYB_ADMIN_PASS")
-	ApiToken  = os.Getenv("YYB_API_TOKEN")
+	ApiToken  = os.Getenv("PROXY_STORE_API_TOKEN")
 )
 
 type sessionEntry struct {

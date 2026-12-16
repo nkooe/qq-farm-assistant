@@ -435,6 +435,31 @@ func (db *DB) DeleteAccount(ctx context.Context, id int64) error {
 	return err
 }
 
+// PurgeLoginAccounts removes all stored login identities while retaining proxy
+// profiles. It compacts SQLite after checkpointing its WAL.
+func (db *DB) PurgeLoginAccounts(ctx context.Context) error {
+	if _, err := db.sql.ExecContext(ctx, "DELETE FROM wechat_accounts"); err != nil {
+		return err
+	}
+	var busy, logPages, checkpointed int
+	if err := db.sql.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return fmt.Errorf("login database WAL checkpoint is busy")
+	}
+	if _, err := db.sql.ExecContext(ctx, "VACUUM"); err != nil {
+		return err
+	}
+	if err := db.sql.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return fmt.Errorf("login database WAL checkpoint is busy after compaction")
+	}
+	return nil
+}
+
 func (db *DB) ListProxyProfiles(ctx context.Context, role string, userID int64) ([]ProxyProfilePublic, error) {
 	if !validProxyIdentity(role, userID) {
 		return nil, fmt.Errorf("valid user identity required")

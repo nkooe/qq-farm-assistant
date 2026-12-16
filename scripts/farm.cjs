@@ -10,10 +10,10 @@ const env = runtimeEnvironment(root);
 const stateFile = path.join(env.FARM_DATA_DIR, 'launcher.json');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function request(port, route, token, method = 'GET') {
+function request(port, route, token, method = 'GET', extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: Number(port), path: route, method, timeout: 1500,
-      headers: token ? { authorization: 'Bearer ' + token } : {} }, res => {
+      headers: { ...(token ? { authorization: 'Bearer ' + token } : {}), ...extraHeaders } }, res => {
       let body = '';
       res.on('data', chunk => { body += chunk; if (body.length > 1024 * 1024) req.destroy(new Error('Response too large')); });
       res.on('error', reject);
@@ -29,7 +29,9 @@ function request(port, route, token, method = 'GET') {
 async function healthy(port, kind) {
   try {
     const reply = await request(port, kind === 'bot' ? '/api/health' : '/health');
-    return reply.status === 200 && (kind === 'bot' ? reply.data.ok === true && reply.data.status === 'ok' : reply.data.data?.ok === true);
+    return reply.status === 200 && (kind === 'bot'
+      ? reply.data.ok === true && reply.data.status === 'ok'
+      : reply.data.data?.ok === true && reply.data.data?.mode === 'proxy-store-only');
   } catch { return false; }
 }
 function readState() { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return null; } }
@@ -59,7 +61,7 @@ function run(file, args, options = {}) {
 }
 async function setup(runCommand = run) {
   const report = inspectRuntime(root, env);
-  for (const check of report.checks.filter(check => !check.ok && ['platform', 'node', 'admin_port', 'yyb_port', 'distinct_ports'].includes(check.id)))
+  for (const check of report.checks.filter(check => !check.ok && ['platform', 'node', 'admin_port', 'proxy_store_port', 'distinct_ports'].includes(check.id)))
     throw new Error(check.message);
   const pnpm = async args => {
     // Only fixed package-manager commands go through cmd.exe.
@@ -73,10 +75,10 @@ async function setup(runCommand = run) {
   };
   if (!report.checks.find(check => check.id === 'dependencies').ok) await pnpm(['install', '--frozen-lockfile']);
   if (!report.checks.find(check => check.id === 'web').ok) await pnpm(['build:web']);
-  if (!fs.existsSync(env.YYB_EXECUTABLE)) {
-    if (!commandExists('go')) throw new Error('Go is required to build the missing YYB service. Use a complete release or install Go.');
-    fs.mkdirSync(path.dirname(env.YYB_EXECUTABLE), { recursive: true });
-    await runCommand('go', ['build', '-o', env.YYB_EXECUTABLE, './cmd/yyb-go'], { cwd: path.join(root, 'yyb-go') });
+  if (!fs.existsSync(env.PROXY_STORE_EXECUTABLE)) {
+    if (!commandExists('go')) throw new Error('Go is required to build the proxy profile service. Use a complete release or install Go.');
+    fs.mkdirSync(path.dirname(env.PROXY_STORE_EXECUTABLE), { recursive: true });
+    await runCommand('go', ['build', '-o', env.PROXY_STORE_EXECUTABLE, './cmd/yyb-go'], { cwd: path.join(root, 'yyb-go') });
   }
   const failures = inspectRuntime(root, env).checks.filter(check => !check.ok);
   if (failures.length) throw new Error(failures.map(check => check.message).join('\n'));
@@ -160,13 +162,16 @@ async function serve() {
       if (!/^\d+$/.test(number)) throw new Error('Invalid Xvfb display');
       env.DISPLAY = ':' + number;
     }
-    if (await healthy(env.YYB_PORT, 'yyb')) {
-      const auth = await request(env.YYB_PORT, '/accounts', env.YYB_API_TOKEN);
-      if (auth.status !== 200) throw new Error('YYB port is owned by another service or uses a different token.');
-      console.log('[INFO] Reusing the authenticated YYB service; it will not be stopped by this launcher.');
+    if (await healthy(env.PROXY_STORE_PORT, 'proxy-store')) {
+      const auth = await request(env.PROXY_STORE_PORT, '/proxy-profiles', env.PROXY_STORE_API_TOKEN, 'GET', {
+        'X-Farm-Role': 'admin', 'X-Farm-User-ID': '1000',
+      });
+      if (auth.status !== 200 || auth.data?.code !== 0) throw new Error('Proxy profile port is owned by another service or uses a different token.');
+      console.log('[INFO] Reusing the authenticated proxy profile service; it will not be stopped by this launcher.');
     } else {
-      const yyb = startChild(env.YYB_EXECUTABLE, ['-host', '127.0.0.1', '-port', env.YYB_PORT, '-resource-root', env.YYB_RESOURCE_ROOT], { cwd: path.dirname(env.YYB_RESOURCE_ROOT) });
-      await waitFor(env.YYB_PORT, 'yyb', yyb);
+      fs.mkdirSync(env.PROXY_STORE_RESOURCE_ROOT, { recursive: true });
+      const proxyStore = startChild(env.PROXY_STORE_EXECUTABLE, ['-host', '127.0.0.1', '-port', env.PROXY_STORE_PORT, '-resource-root', env.PROXY_STORE_RESOURCE_ROOT, '-proxy-store-only'], { cwd: path.dirname(env.PROXY_STORE_RESOURCE_ROOT) });
+      await waitFor(env.PROXY_STORE_PORT, 'proxy-store', proxyStore);
     }
     if (stopping) return;
     if (await healthy(env.ADMIN_PORT, 'bot')) throw new Error('The panel is already running outside this launcher. Stop that instance first.');
@@ -175,7 +180,7 @@ async function serve() {
     if (stopping) return;
     ready = true;
     console.log('[OK] Panel: http://localhost:' + env.ADMIN_PORT);
-    console.log('[OK] QQ and YYB are managed automatically.');
+    console.log('[OK] QQ and the proxy profile service are managed automatically.');
   } catch (error) {
     console.error('[ERROR] ' + error.message);
     process.exitCode = 1;

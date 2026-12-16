@@ -1,4 +1,4 @@
-const { callYybApi, resolveYybCreds } = require('./admin-yyb-routes');
+const { pcManagerRequest } = require('../services/pcmanager');
 
 function registerAdminAccountRuntimeRoutes({
   app,
@@ -13,20 +13,22 @@ function registerAdminAccountRuntimeRoutes({
       const account = provider.getAccounts().accounts.find(item => String(item.id) === String(accountId));
       if (!account) return res.status(404).json({ ok: false, error: "账号不存在" });
       const runtime = provider.getAccountRuntime(accountId);
-      if (!account.yybOpenid || account.provider === 'thirdparty') {
-        return res.json({ ok: true, data: { runtime, yyb: null, supported: false } });
+      if (account.loginType !== 'pcmanager' || !account.pcmanagerRef) {
+        return res.json({ ok: true, data: { runtime, pcmanager: null, supported: false } });
       }
-      const { apiBase, apiKey } = resolveYybCreds();
-      const headers = require('../services/user-identity').trustedUserHeaders(account.userId);
-      const [service, credentials] = await Promise.all([
-        callYybApi(apiBase, '/health', apiKey, { headers, signal: AbortSignal.timeout(4000) }),
-        callYybApi(apiBase, `/accounts/health?ref=${encodeURIComponent(account.yybOpenid)}`, apiKey, { headers, signal: AbortSignal.timeout(4000) }),
+      const [serviceResult, credentialResult] = await Promise.allSettled([
+        pcManagerRequest('/health', { userId: account.userId, timeoutMs: 4000 }),
+        pcManagerRequest(`/integration/farm/pcmanager/accounts/${encodeURIComponent(account.pcmanagerRef)}/health`, { userId: account.userId, timeoutMs: 4000 }),
       ]);
+      const service = serviceResult.status === 'fulfilled' ? serviceResult.value : null;
+      const credentials = credentialResult.status === 'fulfilled'
+        ? credentialResult.value?.data || credentialResult.value
+        : null;
       return res.json({ ok: true, data: {
         runtime, supported: true,
-        yyb: { available: !!(service.ok && service.data?.ok), checkedAt: Date.now(), error: service.ok ? '' : '应用宝服务暂时不可用' },
-        credentials: credentials.ok ? credentials.data : null,
-        credentialError: credentials.ok ? '' : '凭据健康信息读取失败，请稍后重试',
+        pcmanager: { available: service?.ok === true || service?.data?.ok === true, checkedAt: Date.now(), error: service?.ok === true || service?.data?.ok === true ? '' : '电脑管家服务暂时不可用' },
+        credentials,
+        credentialError: credentials ? '' : '凭据状态读取失败，请稍后重试',
       } });
     } catch {
       return res.status(500).json({ ok: false, error: "账号健康信息读取失败，请稍后重试" });

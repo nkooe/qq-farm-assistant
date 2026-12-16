@@ -205,6 +205,53 @@ func TestYYBDeviceIdentityUsesVersionFourGUIDAndQIMEI36(t *testing.T) {
 	}
 }
 
+func TestResolveAppstoreDeviceReRegistersAndReusesBoundIdentity(t *testing.T) {
+	guid := "3FE3A92A0F5C42DEBD8DC2F8DF1C2192"
+	qimei := "0123456789ABCDEF0123456789ABCDEF0123"
+	var registered []string
+	gotGUID, gotQIMEI, err := resolveAppstoreDeviceWith(context.Background(), guid, qimei, func(_ context.Context, value string) error {
+		registered = append(registered, value)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotGUID != strings.ToLower(guid) || gotQIMEI != strings.ToLower(qimei) {
+		t.Fatalf("bound identity changed: guid=%q qimei=%q", gotGUID, gotQIMEI)
+	}
+	if len(registered) != 1 || registered[0] != gotGUID {
+		t.Fatalf("registered identities = %v, want the bound GUID %q", registered, gotGUID)
+	}
+}
+
+func TestResolveAppstoreDeviceMintsAndRegistersIdentityWhenUnbound(t *testing.T) {
+	var registered string
+	gotGUID, gotQIMEI, err := resolveAppstoreDeviceWith(context.Background(), "", "", func(_ context.Context, value string) error {
+		registered = value
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotGUID != registered || len(gotGUID) != 32 || !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(gotGUID) {
+		t.Fatalf("new identity was not registered: guid=%q registered=%q", gotGUID, registered)
+	}
+	if len(gotQIMEI) != 36 || !regexp.MustCompile(`^[0-9a-f]{36}$`).MatchString(gotQIMEI) {
+		t.Fatalf("new qimei36 has invalid format: %q", gotQIMEI)
+	}
+}
+
+func TestResolveAppstoreDeviceRejectsInvalidBoundGUID(t *testing.T) {
+	called := false
+	_, _, err := resolveAppstoreDeviceWith(context.Background(), "not-a-guid", "", func(_ context.Context, _ string) error {
+		called = true
+		return nil
+	})
+	if err == nil || called {
+		t.Fatalf("invalid stored GUID should fail before registration: err=%v called=%v", err, called)
+	}
+}
+
 func TestYYBSubscribeRegistersGUIDWithMaskedWebSocketFrame(t *testing.T) {
 	client, server := net.Pipe()
 	defer client.Close()

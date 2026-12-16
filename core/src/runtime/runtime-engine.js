@@ -97,7 +97,7 @@ function createRuntimeEngine(options = {}) {
         stopWorker,
         stopWorkerAndWait,
         restartWorker,
-        refreshYybCodeIfNeeded,
+        refreshPcManagerCodeIfNeeded,
         callWorkerApi
     } = createWorkerManager({
         loginRecovery,
@@ -154,7 +154,7 @@ function createRuntimeEngine(options = {}) {
         stopWorker,
         stopWorkerAndWait,
         restartWorker,
-        refreshYybCodeIfNeeded,
+        refreshPcManagerCodeIfNeeded,
         scheduleAutoCodeRefresh: autoCodeRefresh.scheduleAccount,
         cancelCodeRefresh: autoCodeRefresh.stopAccount,
         refreshAccountCode: autoCodeRefresh.refreshAccountCode

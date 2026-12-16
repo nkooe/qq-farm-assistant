@@ -21,7 +21,16 @@ func main() {
 	resourceRoot := flag.String("resource-root", filepath.Join(".", "resource"), "runtime resource directory")
 	dbFilename := flag.String("db", httpapi.DefaultDBFilename, "SQLite database filename under resource/db")
 	tcpProxy := flag.String("tcp-proxy", "", "optional TCP proxy: socks5://host:port or http-connect://host:port")
+	proxyStoreOnly := flag.Bool("proxy-store-only", false, "run the isolated proxy profile store and clear retired login accounts")
+	cleanRetiredLogins := flag.Bool("clean-retired-logins", false, "remove retired login accounts and local login assets, preserving proxy profiles")
 	flag.Parse()
+	if *cleanRetiredLogins {
+		if err := httpapi.CleanupRetiredLoginData(httpapi.Config{ResourceRoot: *resourceRoot, DBFilename: *dbFilename}); err != nil {
+			log.Fatalf("clean retired login data: %v", err)
+		}
+		log.Print("retired login data removed; proxy profiles preserved")
+		return
+	}
 
 	cfg := httpapi.Config{
 		ResourceRoot:   *resourceRoot,
@@ -32,6 +41,7 @@ func main() {
 		AvatarTimeout:  10 * time.Second,
 		ScanTimeout:    180 * time.Second,
 		QRSessionTTL:   5 * time.Minute,
+		ProxyStoreOnly: *proxyStoreOnly,
 	}
 
 	app, err := httpapi.NewApp(cfg)
@@ -48,7 +58,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("YYB Go service listening on http://%s", addr)
+		log.Printf("Proxy profile service listening on http://%s", addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("server: %v", err)
 		}

@@ -4,7 +4,7 @@ const http = require('node:http');
 const https = require('node:https');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { SocksProxyAgent } = require('socks-proxy-agent');
-const { callYybApi, resolveYybCreds } = require('../controllers/admin-yyb-routes');
+const { callProxyStoreApi } = require('./proxy-store-client');
 
 function proxySetting(input = {}) {
   const mode = input.proxyMode || 'direct';
@@ -19,15 +19,11 @@ async function resolveProxyURL(input, context) {
   const setting = proxySetting(input);
   const userId = context?.userId;
   if (!require('../models/user-id').isUserId(userId)) throw new Error('缺少账号所属用户');
-  // Runtime account fields are user editable; role comes from the user database.
-  const headers = require('./user-identity').trustedUserHeaders(userId);
   if (setting.proxyMode === 'direct') return '';
-  const { apiBase, apiKey } = resolveYybCreds();
-  const result = await callYybApi(apiBase, '/internal/proxy-url', apiKey, {
+  const result = await callProxyStoreApi('/internal/proxy-url', {
     method: 'POST', body: JSON.stringify({ proxy_profile_id: setting.proxyProfileId }),
-    headers,
     signal: AbortSignal.timeout(10000),
-  });
+  }, userId);
   if (!result.ok || typeof result.data?.url !== 'string') throw new Error('代理配置读取失败，请检查代理服务；连接已停止');
   try { createProxyAgent(result.data.url); }
   catch { throw new Error('代理配置格式无效；连接已停止'); }

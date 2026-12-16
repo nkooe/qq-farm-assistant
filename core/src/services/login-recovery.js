@@ -19,8 +19,8 @@ function classifyLoginError(error) {
 
 function loginIdentity(account) {
   return JSON.stringify([account.id, account.userId, account.platform, account.loginType,
-    account.uin, account.qq, account.wxid, account.yybOpenid, account.qqLoginProfile,
-    account.proxyMode, account.proxyProfileId, account.provider, account.thirdparty, account.code]);
+    account.uin, account.qq, account.wxid, account.pcmanagerRef, account.qqLoginProfile,
+    account.proxyMode, account.proxyProfileId, account.code]);
 }
 
 function requestDeadline(signal, milliseconds) {

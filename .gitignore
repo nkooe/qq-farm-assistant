@@ -23,6 +23,7 @@ temp/
 
 .env
 .env.*
+!.env.example
 *.log
 
 # 运行时生成的种子图标资源（旧镜像带出，非源码，勿提交）
@@ -42,75 +43,3 @@ __pycache__/
 
 # Native QQ programs are packaged separately; account sessions stay in core/data.
 core/qq-login/native/
-
-# Local credentials and run-time artifacts
-*.pem
-*.key
-*.p12
-*.pfx
-*.db
-*.sqlite
-*.sqlite3
-*.db-shm
-*.db-wal
-*.sqlite-shm
-*.sqlite-wal
-# Private deployment notes and account screenshots
-/progress.md
-/docs/server-audit-*.md
-/docs/server-sync-*.md
-/assets/screenshots/
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/
-
-/README.md
-/RELEASE_NOTES*
-/docs/
-/core/docs/

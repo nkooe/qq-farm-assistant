@@ -98,7 +98,11 @@ func (c *Client) GetQRCodeImage(ctx context.Context) (ImageResult, error) {
 }
 
 func (c *Client) GetQRCodeImageWithProxy(ctx context.Context, proxyMode, tcpProxy string, profileID *int64) (ImageResult, error) {
-	sess, err := c.CreateSessionWithProxy(ctx, proxyMode, tcpProxy, profileID)
+	return c.GetQRCodeImageWithProxyAndDevice(ctx, proxyMode, tcpProxy, profileID, "", "")
+}
+
+func (c *Client) GetQRCodeImageWithProxyAndDevice(ctx context.Context, proxyMode, tcpProxy string, profileID *int64, boundGUID, boundQIMEI36 string) (ImageResult, error) {
+	sess, err := c.CreateSessionWithProxyAndDevice(ctx, proxyMode, tcpProxy, profileID, boundGUID, boundQIMEI36)
 	if err != nil {
 		return ImageResult{}, err
 	}
@@ -114,6 +118,10 @@ func (c *Client) CreateSession(ctx context.Context) (*Session, error) {
 }
 
 func (c *Client) CreateSessionWithProxy(ctx context.Context, proxyMode, tcpProxy string, profileID *int64) (*Session, error) {
+	return c.CreateSessionWithProxyAndDevice(ctx, proxyMode, tcpProxy, profileID, "", "")
+}
+
+func (c *Client) CreateSessionWithProxyAndDevice(ctx context.Context, proxyMode, tcpProxy string, profileID *int64, boundGUID, boundQIMEI36 string) (*Session, error) {
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		return nil, err
@@ -127,15 +135,8 @@ func (c *Client) CreateSessionWithProxy(ctx context.Context, proxyMode, tcpProxy
 	if err != nil {
 		return nil, err
 	}
-	deviceGUID, err := newDeviceGUID()
+	deviceGUID, qimei36, err := resolveAppstoreDevice(ctx, boundGUID, boundQIMEI36, tcpProxy)
 	if err != nil {
-		return nil, err
-	}
-	qimei36, err := newQIMEI36()
-	if err != nil {
-		return nil, err
-	}
-	if err := registerYYBDevice(ctx, deviceGUID, tcpProxy); err != nil {
 		return nil, err
 	}
 	callback, err := url.Parse(callbackURL)

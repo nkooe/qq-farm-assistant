@@ -46,6 +46,63 @@ func newQIMEI36() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
+func normalizeDeviceGUID(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(value, "-", "")))
+	if len(value) != 32 {
+		return "", fmt.Errorf("stored YYB device GUID is invalid")
+	}
+	if _, err := hex.DecodeString(value); err != nil {
+		return "", fmt.Errorf("stored YYB device GUID is invalid")
+	}
+	return value, nil
+}
+
+func normalizeDeviceQIMEI36(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if len(value) != 36 {
+		return ""
+	}
+	if _, err := hex.DecodeString(value); err != nil {
+		return ""
+	}
+	return value
+}
+
+func resolveAppstoreDevice(ctx context.Context, boundGUID, boundQIMEI36, tcpProxy string) (string, string, error) {
+	return resolveAppstoreDeviceWith(ctx, boundGUID, boundQIMEI36, func(ctx context.Context, guid string) error {
+		return registerYYBDevice(ctx, guid, tcpProxy)
+	})
+}
+
+func resolveAppstoreDeviceWith(ctx context.Context, boundGUID, boundQIMEI36 string, register func(context.Context, string) error) (string, string, error) {
+	guid := strings.TrimSpace(boundGUID)
+	if guid != "" {
+		var err error
+		guid, err = normalizeDeviceGUID(guid)
+		if err != nil {
+			return "", "", err
+		}
+	} else {
+		var err error
+		guid, err = newDeviceGUID()
+		if err != nil {
+			return "", "", err
+		}
+	}
+	qimei36 := normalizeDeviceQIMEI36(boundQIMEI36)
+	if qimei36 == "" {
+		var err error
+		qimei36, err = newQIMEI36()
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if err := register(ctx, guid); err != nil {
+		return "", "", err
+	}
+	return guid, qimei36, nil
+}
+
 func registerYYBDevice(ctx context.Context, guid, tcpProxy string) error {
 	var lastErr error
 	for attempt := 0; attempt < yybRegisterTries; attempt++ {

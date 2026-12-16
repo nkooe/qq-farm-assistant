@@ -40,7 +40,7 @@ function createAutoCodeRefreshService(deps) {
   function refreshAccountCode(id, reason = 'timer') {
     id = String(id);
     const account = findAccount(id);
-    if (!account || account.platform === 'qq' || account.loginType === 'yyb') return Promise.resolve(false);
+    if (!account || account.platform === 'qq' || account.loginType === 'pcmanager') return Promise.resolve(false);
     if (getAccountAccessRejection(account)) { stopAccount(id); return Promise.resolve(false); }
     if (pending.has(id)) return pending.get(id);
     const config = store.getUserWxConfig(account.userId);
@@ -79,7 +79,7 @@ function createAutoCodeRefreshService(deps) {
     scheduler.clear(taskName(id));
     const config = store.getAutoCodeRefresh?.(id);
     const account = findAccount(id);
-    if (!account || account.platform === 'qq' || account.loginType === 'yyb') return;
+    if (!account || account.platform === 'qq' || account.loginType === 'pcmanager') return;
     if (getAccountAccessRejection(account)) { stopAccount(id); return; }
     if (!config?.enabled) { loginRecovery.cancel(id); return; }
     if (!account.wxid || account.autoStart === false) return;

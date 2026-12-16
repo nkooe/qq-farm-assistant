@@ -2,7 +2,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createAdminAccountAccess } = require('../src/controllers/admin-account-access');
 const { registerAdminAccountRoutes } = require('../src/controllers/admin-account-routes');
-const { registerAdminYybRoutes } = require('../src/controllers/admin-yyb-routes');
 const { findAccountByRef, resolveAccountId } = require('../src/services/account-resolver');
 const { createDataProvider } = require('../src/runtime/data-provider');
 
@@ -41,7 +40,7 @@ function routes() {
   }};
 }
 function accountHarness() {
-  const accounts = [{id:'1',userId:1001,name:'Alice',yybOpenid:'wx-alice'}, {id:'2',userId:1002,name:'Bob',yybOpenid:'wx-bob',code:'fixture-private-code'}];
+  const accounts = [{id:'1',userId:1001,name:'Alice',pcmanagerRef:'wx-alice'}, {id:'2',userId:1002,name:'Bob',pcmanagerRef:'wx-bob',code:'fixture-private-code'}];
   const provider = { getAccounts: () => ({ accounts, nextId: 3 }), startAccount() {}, stopAccount() {},
     getLogs: id => [{accountId:id,msg:id === '1' ? 'Alice log' : 'Bob secret log'}],
     getAccountLogs: () => [{accountId:'1',msg:'Alice log'},{accountId:'2',msg:'Bob secret log'}] };
@@ -95,37 +94,4 @@ test('account mutation responses, remarks, logs and ownership are scoped to the 
   const history = await h.call('get','/api/account-logs',alice);
   assert.deepEqual(history.body.map(row=>row.accountId),['1']);
   assert.equal((await h.call('get','/api/accounts',admin)).body.data.accounts.length,2);
-});
-
-test('YYB rejects another user before upstream calls and forwards trusted identity only', async t => {
-  const {accounts,access} = accountHarness();
-  const previous = {url:process.env.YYB_API_URL,key:process.env.YYB_API_KEY};
-  process.env.YYB_API_URL='http://fixture-internal'; process.env.YYB_API_KEY='fixture-service-key';
-  t.after(()=>{ for(const [key,value] of [['YYB_API_URL',previous.url],['YYB_API_KEY',previous.key]]) { if(value===undefined) delete process.env[key]; else process.env[key]=value; } });
-  const h = routes();
-  registerAdminYybRoutes({app:h.app,requireAdminToken(){},...access});
-  const calls=[];
-  t.mock.method(globalThis,'fetch',async (url,init)=>{
-    calls.push({url,init});
-    const data=url.endsWith('/accounts') ? accounts.map(a=>({openid:a.yybOpenid,nickname:a.name}))
-      : url.endsWith('/confirm') ? {openid:'wx-new'}
-        : url.endsWith('/wxapp/getCode') ? {result:{code:'fixture-code'}} : [];
-    return {status:200,json:async()=>({code:0,data})};
-  });
-  for (const [method,path,fields] of [
-    ['get','/api/yyb/account-proxy',{query:{ref:'wx-bob'}}],
-    ['put','/api/yyb/account-proxy',{body:{ref:'wx-bob',mode:'direct'}}],
-    ['post','/api/yyb/getcode',{body:{openid:'wx-bob'}}],
-  ]) assert.equal((await h.call(method,path,alice,fields)).statusCode,403);
-  assert.equal(calls.length,0);
-  const listed=await h.call('post','/api/yyb/accounts',alice,{body:{apiBase:'http://untrusted',apiKey:'untrusted',role: 'admin',userId:1000}});
-  assert.deepEqual(listed.body.data.map(row=>row.openid),['wx-alice']);
-  assert.equal(calls[0].url,'http://fixture-internal/accounts');
-  assert.equal(calls[0].init.headers['X-Farm-User-ID'],'1001');
-  assert.equal(calls[0].init.headers['X-Farm-Role'],'user');
-  assert.equal(calls[0].init.headers.Authorization,'Bearer fixture-service-key');
-  assert.equal((await h.call('post','/api/yyb/accounts',admin)).body.data.length,2);
-  assert.equal((await h.call('post','/api/yyb/qr/confirm',alice,{body:{sessionId:'new-session'}})).statusCode,200);
-  assert.equal((await h.call('post','/api/yyb/getcode',alice,{body:{openid:'wx-new'}})).statusCode,200);
-  assert.equal((await h.call('post','/api/yyb/getcode',bob,{body:{openid:'wx-new'}})).statusCode,403);
 });

@@ -24,7 +24,7 @@ function harness(initialAccounts, options = {}) {
     startWorker: account => calls.push(['start', account.id]),
     stopWorker: id => calls.push(['stop', id]),
     restartWorker: async (account, restartOptions) => calls.push(['restart', account.id, restartOptions]),
-    refreshYybCodeIfNeeded: options.refreshYybCodeIfNeeded,
+    refreshPcManagerCodeIfNeeded: options.refreshPcManagerCodeIfNeeded,
     refreshAccountCode: options.refreshAccountCode,
     ...(options.startWorker ? { startWorker: options.startWorker } : {}),
     scheduleAutoCodeRefresh: () => {},
@@ -43,31 +43,31 @@ test('manual start and stop persist the next boot state', () => {
   assert.deepEqual(h.calls.at(-1), ['stop', '1']);
 });
 
-test('manual YYB refresh saves the new code and restarts a running account once', async () => {
+test('manual PCManager refresh saves the new code and restarts a running account once', async () => {
   const h = harness([
-    { id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a', code: 'old' },
+    { id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a', code: 'old' },
   ], {
     workers: { 1: { process: {} } },
-    refreshYybCodeIfNeeded: async (account) => {
+    refreshPcManagerCodeIfNeeded: async (account) => {
       account.code = 'new';
-      return { ok: true, code: 'new', source: 'yyb' };
+      return { ok: true, code: 'new', source: 'pcmanager' };
     },
   });
   const result = await h.provider.refreshAccountCode('1');
-  assert.deepEqual(result, { ok: true, source: 'yyb' });
+  assert.deepEqual(result, { ok: true, source: 'pcmanager' });
   assert.equal(h.accounts[0].code, 'new');
-  assert.deepEqual(h.calls.at(-1), ['restart', '1', { skipYybRefresh: true }]);
+  assert.deepEqual(h.calls.at(-1), ['restart', '1', { skipPcManagerRefresh: true }]);
 });
 
-test('manual YYB refresh failure preserves the old code and running worker', async () => {
+test('manual PCManager refresh failure preserves the old code and running worker', async () => {
   const h = harness([
-    { id: '1', name: 'A', loginType: 'yyb', yybOpenid: 'wx-a', code: 'old' },
+    { id: '1', name: 'A', loginType: 'pcmanager', pcmanagerRef: 'wx-a', code: 'old' },
   ], {
     workers: { 1: { process: {} } },
-    refreshYybCodeIfNeeded: async () => ({ ok: false, error: 'authorization expired' }),
+    refreshPcManagerCodeIfNeeded: async () => ({ ok: false, error: 'authorization expired' }),
   });
   const result = await h.provider.refreshAccountCode('1');
-  assert.deepEqual(result, { ok: false, source: 'yyb', error: 'authorization expired' });
+  assert.deepEqual(result, { ok: false, source: 'pcmanager', error: 'authorization expired' });
   assert.equal(h.accounts[0].code, 'old');
   assert.equal(h.calls.length, 0);
 });
@@ -88,10 +88,10 @@ test('legacy wxid refresh still uses the existing refresh service', async () => 
   assert.equal(refreshed, '2:manual');
 });
 
-test('two manual YYB refreshes perform one request and one restart', async () => {
+test('two manual PCManager refreshes perform one request and one restart', async () => {
   let finish; let count = 0;
-  const h = harness([{ id: '1', loginType: 'yyb', yybOpenid: 'wx-a', code: 'old' }], {
-    workers: { 1: {} }, refreshYybCodeIfNeeded: async () => { count++; return new Promise(resolve => { finish = resolve; }); },
+  const h = harness([{ id: '1', loginType: 'pcmanager', pcmanagerRef: 'wx-a', code: 'old' }], {
+    workers: { 1: {} }, refreshPcManagerCodeIfNeeded: async () => { count++; return new Promise(resolve => { finish = resolve; }); },
   });
   const first = h.provider.refreshAccountCode('1'); const second = h.provider.refreshAccountCode('1');
   await new Promise(resolve => setImmediate(resolve));
@@ -99,10 +99,10 @@ test('two manual YYB refreshes perform one request and one restart', async () =>
   assert.equal(count, 1); assert.equal(h.calls.filter(call => call[0] === 'restart').length, 1);
 });
 
-test('manual YYB refresh cannot undo a user stop or restore a deleted account', async () => {
+test('manual PCManager refresh cannot undo a user stop or restore a deleted account', async () => {
   let finish; let signal;
-  const h = harness([{ id: '1', loginType: 'yyb', yybOpenid: 'wx-a', code: 'old' }], {
-    workers: { 1: {} }, refreshYybCodeIfNeeded: async (_account, options) => { signal = options.signal; return new Promise(resolve => { finish = resolve; }); },
+  const h = harness([{ id: '1', loginType: 'pcmanager', pcmanagerRef: 'wx-a', code: 'old' }], {
+    workers: { 1: {} }, refreshPcManagerCodeIfNeeded: async (_account, options) => { signal = options.signal; return new Promise(resolve => { finish = resolve; }); },
   });
   const pending = h.provider.refreshAccountCode('1'); await new Promise(resolve => setImmediate(resolve));
   h.provider.stopAccount('1'); assert(signal.aborted);

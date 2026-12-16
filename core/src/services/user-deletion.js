@@ -1,6 +1,6 @@
-const { callYybApi, resolveYybCreds } = require('../controllers/admin-yyb-routes');
+const { callProxyStoreApi } = require('./proxy-store-client');
 
-function createUserDeletion({ userStore, store, provider, qqLogin, invalidateSessions, purgeRefreshJobs, purgeYyb, purgeYybState = async () => {}, purgeLogs = require('./logger').purgeUserLogs }) {
+function createUserDeletion({ userStore, store, provider, qqLogin, invalidateSessions, purgeRefreshJobs, purgeProxyStoreUser, purgePcManagerState = async () => {}, purgeLogs = require('./logger').purgeUserLogs }) {
   const deleting = new Map();
   async function perform(userId) {
     const begun = userStore.beginUserDeletion(userId);
@@ -9,16 +9,14 @@ function createUserDeletion({ userStore, store, provider, qqLogin, invalidateSes
     invalidateSessions(session => session.id === userId);
     // Cancellation is issued before waiting for workers and native login processes.
     const jobs = purgeRefreshJobs(userId, accountIds);
-    await Promise.all([provider.removeUserData(userId), jobs, purgeYybState(userId)]);
+    await Promise.all([provider.removeUserData(userId), jobs, purgePcManagerState(userId)]);
     await qqLogin.purgeUser(userId);
-    if (purgeYyb) await purgeYyb(userId);
+    if (purgeProxyStoreUser) await purgeProxyStoreUser(userId);
     else {
-      const { apiBase, apiKey } = resolveYybCreds();
-      const result = await callYybApi(apiBase, '/internal/users', apiKey, {
+      const result = await callProxyStoreApi('/internal/users', {
         method: 'DELETE', body: JSON.stringify({ userId }),
-        headers: { 'X-Farm-Role': 'admin', 'X-Farm-User-ID': '1000' },
-      });
-      if (!result.ok || result.data?.deleted !== true) throw new Error('应用宝用户数据清理失败，用户保持停用状态，请检查服务后重试删除');
+      }, 1000);
+      if (!result.ok || result.data?.deleted !== true) throw new Error('代理配置数据清理失败，用户保持停用状态，请检查服务后重试删除');
     }
     await purgeLogs(userId, accountIds);
     store.deleteAccountsByUser(userId);

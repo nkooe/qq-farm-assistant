@@ -55,7 +55,7 @@ async function waitFor(predicate, message) {
 
 test('bulk refresh returns a job immediately and exposes per-account progress', async () => {
   const accounts = [
-    { id: '1', name: 'YYB', loginType: 'yyb', yybOpenid: 'openid-a', userId: 1000 },
+    { id: '1', name: 'PCManager', loginType: 'pcmanager', pcmanagerRef: 'openid-a', userId: 1000 },
     { id: '2', name: 'Legacy', loginType: 'manual', wxid: 'wxid-a', userId: 1000 },
     { id: '3', name: 'QQ', platform: 'qq', userId: 1000 },
   ];
@@ -81,9 +81,9 @@ test('bulk refresh returns a job immediately and exposes per-account progress', 
   assert.equal(running.statusCode, 200);
   assert.equal(running.body.data.state, 'running');
   assert.equal(running.body.data.completed, 0);
-  assert.deepEqual(running.body.data.currentAccount, { id: '1', name: 'YYB' });
+  assert.deepEqual(running.body.data.currentAccount, { id: '1', name: 'PCManager' });
 
-  finishFirst({ ok: true, source: 'yyb' });
+  finishFirst({ ok: true, source: 'pcmanager' });
   await waitFor(() => {
     const job = getRefreshJob(routes, { id: 1000, role: 'admin' }, res.body.data.jobId).body.data;
     return job.state === 'completed';
@@ -95,20 +95,20 @@ test('bulk refresh returns a job immediately and exposes per-account progress', 
   assert.equal(finished.success, 2);
   assert.equal(finished.failed, 0);
   assert.equal(finished.skipped, 1);
-  assert.deepEqual(finished.results.map(result => result.source), ['yyb', 'wxid']);
+  assert.deepEqual(finished.results.map(result => result.source), ['pcmanager', 'wxid']);
 });
 
 test('one refresh failure does not prevent remaining accounts from refreshing', async () => {
   const accounts = [
-    { id: '1', name: 'Expired YYB', loginType: 'yyb', yybOpenid: 'openid-a' },
-    { id: '2', name: 'Healthy YYB', loginType: 'yyb', yybOpenid: 'openid-b' },
+    { id: '1', name: 'Expired PCManager', loginType: 'pcmanager', pcmanagerRef: 'openid-a' },
+    { id: '2', name: 'Healthy PCManager', loginType: 'pcmanager', pcmanagerRef: 'openid-b' },
   ];
   const refreshed = [];
   const routes = setup(accounts, async (id) => {
     refreshed.push(id);
     return id === '1'
-      ? { ok: false, source: 'yyb', error: '需要重新扫码' }
-      : { ok: true, source: 'yyb' };
+      ? { ok: false, source: 'pcmanager', error: '需要重新扫码' }
+      : { ok: true, source: 'pcmanager' };
   });
 
   const res = await startRefresh(routes, { id: 1000, role: 'admin' });
@@ -127,7 +127,7 @@ test('one refresh failure does not prevent remaining accounts from refreshing', 
 
 test('refresh jobs are isolated by userId', async () => {
   const accounts = [
-    { id: '1', name: 'Account', loginType: 'yyb', yybOpenid: 'openid-a', userId: 1000 },
+    { id: '1', name: 'Account', loginType: 'pcmanager', pcmanagerRef: 'openid-a', userId: 1000 },
   ];
   let finishRefresh;
   const refresh = new Promise(resolve => { finishRefresh = resolve; });
@@ -138,12 +138,12 @@ test('refresh jobs are isolated by userId', async () => {
   assert.equal(denied.statusCode, 404);
   assert.equal(denied.body.ok, false);
 
-  finishRefresh({ ok: true, source: 'yyb' });
+  finishRefresh({ ok: true, source: 'pcmanager' });
 });
 
 test('repeating a request id while a job is active does not start another refresh', async () => {
   const accounts = [
-    { id: '1', name: 'Account', loginType: 'yyb', yybOpenid: 'openid-a' },
+    { id: '1', name: 'Account', loginType: 'pcmanager', pcmanagerRef: 'openid-a' },
   ];
   let refreshCalls = 0;
   let finishRefresh;
@@ -161,19 +161,19 @@ test('repeating a request id while a job is active does not start another refres
   assert.equal(duplicate.body.data.jobId, first.body.data.jobId);
   assert.equal(refreshCalls, 1);
 
-  finishRefresh({ ok: true, source: 'yyb' });
+  finishRefresh({ ok: true, source: 'pcmanager' });
 });
 
 test('a retry returns its original completed job while another job is active', async () => {
   const accounts = [
-    { id: '1', name: 'Account', loginType: 'yyb', yybOpenid: 'openid-a' },
+    { id: '1', name: 'Account', loginType: 'pcmanager', pcmanagerRef: 'openid-a' },
   ];
   let refreshCalls = 0;
   let finishSecond;
   const secondRefresh = new Promise(resolve => { finishSecond = resolve; });
   const routes = setup(accounts, async () => {
     refreshCalls++;
-    return refreshCalls === 1 ? { ok: true, source: 'yyb' } : secondRefresh;
+    return refreshCalls === 1 ? { ok: true, source: 'pcmanager' } : secondRefresh;
   });
   const user = { id: 1000, role: 'admin' };
 
@@ -191,7 +191,7 @@ test('a retry returns its original completed job while another job is active', a
   assert.equal(retry.body.data.jobId, first.body.data.jobId);
   assert.equal(retry.body.data.state, 'completed');
   assert.equal(refreshCalls, 2);
-  finishSecond({ ok: true, source: 'yyb' });
+  finishSecond({ ok: true, source: 'pcmanager' });
   assert.ok(second.body.data.jobId);
 });
 

@@ -1,7 +1,7 @@
 const { createRefreshJobStore, sanitizeRefreshText } = require('../models/refresh-job-store');
 const editableAccountFields = new Set([
-  'id', 'name', 'code', 'platform', 'loginType', 'provider', 'thirdparty',
-  'wxid', 'uin', 'qq', 'yybOpenid', 'proxyMode', 'proxyProfileId',
+  'id', 'name', 'code', 'platform', 'loginType',
+  'wxid', 'uin', 'qq', 'proxyMode', 'proxyProfileId',
   'qqAutoReconnect', 'autoStart', 'userId',
 ]);
 
@@ -24,10 +24,10 @@ function isAdminUser(user) {
 
 function hasWxRefreshIdentity(account) {
   if (!account) return false;
-  const hasYybIdentity = account.loginType === "yyb"
-    && !!String(account.yybOpenid || "").trim();
-  if (account.platform === 'qq' && !hasYybIdentity) return false;
-  return hasYybIdentity || !!String(account.wxid || "").trim();
+  const hasPcManagerIdentity = account.loginType === "pcmanager"
+    && !!String(account.pcmanagerRef || "").trim();
+  if (account.platform === 'qq' && !hasPcManagerIdentity) return false;
+  return hasPcManagerIdentity || !!String(account.wxid || "").trim();
 }
 
 function publicAccountData(data, user) {
@@ -35,7 +35,9 @@ function publicAccountData(data, user) {
   return { accounts: data.accounts.filter(account => user?.role === 'admin' || (user?.id && account.userId === user.id)).map(account => {
     const row = { ...account, qqAutoCodeAvailable: !!account.qqLoginProfile };
     delete row.qqLoginProfile;
-    if (row.thirdparty?.apiToken) row.thirdparty = { ...row.thirdparty, apiToken: '***' };
+    delete row.pcmanagerRef;
+    delete row.yybOpenid;
+    delete row.thirdparty;
     return row;
   }) };
 }
@@ -53,6 +55,8 @@ function registerAdminAccountRoutes({
   getAccessibleAccountIdsFromRequest,
   userStore,
   sendProviderError,
+  deletePcManagerAccount = async () => {},
+  onPcManagerAccountUpdated = async () => {},
   refreshJobStore = createRefreshJobStore(),
 }) {
   const refreshJobs = new Map();
@@ -339,7 +343,7 @@ function registerAdminAccountRoutes({
     }
   });
 
-  app.post("/api/accounts", (req, res) => {
+  app.post("/api/accounts", async (req, res) => {
     try {
       const currentUser = req.currentUser;
       const isAdmin = isAdminUser(currentUser);
@@ -376,37 +380,12 @@ function registerAdminAccountRoutes({
         ? { ...body, id: resolvedId || String(body.id) }
         : body;
 
-      // Keep one main-program account per YYB identity and prevent stale clients
-      // from replacing the identity of the record currently being edited.
-      const nextYybOpenid = String(nextAccount.yybOpenid || "").trim();
-      if (nextYybOpenid) {
-        const accounts = provider.getAccounts().accounts || [];
-        const nextProvider = nextAccount.provider === "thirdparty"
-          ? "thirdparty"
-          : "builtin";
-        const identityOwner = accounts.find((account) => {
-          const accountProvider = account.provider === "thirdparty"
-            ? "thirdparty"
-            : "builtin";
-          return account.userId === (isUpdate ? accounts.find(item => item.id === nextAccount.id)?.userId : currentUser.id)
-            && accountProvider === nextProvider
-            && String(account.yybOpenid || "").trim() === nextYybOpenid;
-        });
-        if (identityOwner && String(identityOwner.id) !== String(nextAccount.id || "")) {
-          return res.status(409).json({
-            ok: false,
-            error: "该应用宝微信已添加，请直接使用现有账号",
-          });
-        }
-        const existing = isUpdate
-          ? accounts.find((account) => String(account.id) === String(nextAccount.id))
-          : null;
-        if (existing && existing.yybOpenid
-          && String(existing.yybOpenid).trim() !== nextYybOpenid) {
-          return res.status(409).json({
-            ok: false,
-            error: "扫码微信与原账号不一致，请添加为新账号；原账号已保留",
-          });
+      if (nextAccount.loginType === 'yyb' || nextAccount.provider === 'thirdparty') return res.status(400).json({ ok: false, error: '旧版登录方式已移除，请用电脑管家扫码' });
+
+      if (isUpdate) {
+        const existing = provider.getAccounts().accounts.find(account => String(account.id) === String(nextAccount.id));
+        if (existing?.loginType === 'pcmanager' && Object.keys(body).some(field => !['id', 'name', 'autoStart'].includes(field))) {
+          return res.status(400).json({ ok: false, error: '电脑管家账号请使用扫码更新登录信息' });
         }
       }
 
@@ -430,6 +409,8 @@ function registerAdminAccountRoutes({
 
       if (!isUpdate && currentUser) nextAccount.userId = currentUser.id;
       const data = addOrUpdateAccount(nextAccount);
+      const savedAccount = data.accounts.find(item => String(item.id) === String(nextAccount.id || data.accounts.at(-1)?.id));
+      if (savedAccount?.loginType === 'pcmanager') await onPcManagerAccountUpdated(savedAccount);
       if (provider.addAccountLog) {
         const accountId = isUpdate
           ? String(nextAccount.id)
@@ -546,6 +527,7 @@ function registerAdminAccountRoutes({
           return res.status(409).json({ ok: false, error: '账号状态已变化或正在刷新 Code，已跳过清理' });
         }
       }
+      await deletePcManagerAccount(account);
       const data = await provider.deleteAccount(accountId);
       res.json({ ok: true, data: publicAccountData(data, req.currentUser) });
     } catch (error) {

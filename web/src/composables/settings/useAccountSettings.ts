@@ -180,9 +180,9 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
       showAlert(`微信 Code 刷新完成：成功 ${job.success} 个，失败 ${job.failed} 个。失败账号保持原运行状态。${failures ? `\n${failures}` : ''}`, 'danger')
       return
     }
-    const yybCount = job.results.filter(item => item.ok && item.source === 'yyb').length
+    const pcmanagerCount = job.results.filter(item => item.ok && item.source === 'pcmanager').length
     const wxidCount = job.results.filter(item => item.ok && item.source === 'wxid').length
-    const sourceText = [yybCount ? `应用宝 ${yybCount} 个` : '', wxidCount ? `微信授权 ${wxidCount} 个` : '']
+    const sourceText = [pcmanagerCount ? `电脑管家 ${pcmanagerCount} 个` : '', wxidCount ? `微信授权 ${wxidCount} 个` : '']
       .filter(Boolean)
       .join('，')
     const skippedText = job.skipped > 0 ? `；跳过 ${job.skipped} 个非微信账号` : ''
@@ -380,7 +380,7 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
     accountStore.fetchAccounts()
   }
 
-  // 应用宝账号保存或启动后刷新列表并选中账号，保持弹窗打开
+  // 电脑管家账号保存或启动后刷新列表并选中账号，保持弹窗打开
   async function handleAccountRefreshed(accountId?: string) {
     await accountStore.fetchAccounts()
     if (accountId)

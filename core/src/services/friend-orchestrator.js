@@ -587,7 +587,7 @@ async function checkFriends(options = {}) {
         if (!turboMode && !allowedTarget(target, 'help')) continue;
         const tgid = toNum(target.gid);
         if (turboMode && roundFailedGids.has(tgid)) continue;
-        // A) 连接已断开（ws 关闭）直接结束本轮，交还应用宝离线重连
+        // A) 连接已断开（ws 关闭）直接结束本轮，交还账号登录态恢复
         if (turboMode && !isConnected()) {
           logWarn('好友', 'turbo: 连接已断开，提前结束本轮护主犬巡查', {
             module: 'friend', event: 'turbo_early_exit', reason: 'disconnected',
@@ -633,7 +633,7 @@ async function checkFriends(options = {}) {
             gapMin = Math.min(2000, gapMin * 2);
             gapMax = Math.min(2000, gapMax * 2);
             if (consecutiveEnterFailures >= 3) {
-              logWarn('好友', 'turbo: 连续 3 次进入好友失败，提前结束本轮（交还应用宝离线重连）', {
+              logWarn('好友', 'turbo: 连续 3 次进入好友失败，提前结束本轮（交还账号登录态恢复）', {
                 module: 'friend', event: 'turbo_early_exit', reason: 'consecutive_failures',
               });
               break;

@@ -58,11 +58,9 @@ const credentialLabel = computed(() => {
   const credentials = health.value?.credentials
   if (!credentials)
     return '读取失败'
-  if (credentials.needs_rescan)
+  if (credentials.rescan_recommended)
     return '已失效，请扫码'
-  if (credentials.refresh?.last_error)
-    return '续期待重试'
-  if (credentials.status === 'alive')
+  if (credentials.available)
     return '有效'
   return '待确认'
 })
@@ -147,23 +145,16 @@ onBeforeUnmount(() => {
         <p v-if="runtimeError" class="text-red-700 dark:text-red-300">
           {{ runtimeError }}
         </p>
-        <template v-if="account?.platform === 'qq' && account?.loginType !== 'yyb' && !account?.yybOpenid">
+        <template v-if="account?.platform === 'qq' && account?.loginType !== 'pcmanager'">
           <p>QQ 会话：{{ qqSessionLabel }}</p>
           <p>登录态：{{ account?.qqAutoCodeAvailable ? '已保存' : '未保存' }}</p>
         </template>
         <template v-else-if="health.supported">
-          <p>应用宝服务：{{ health.yyb?.available ? '正常' : '不可用' }}</p>
+          <p>电脑管家：{{ health.pcmanager?.available ? '正常' : '不可用' }}</p>
           <p>登录凭据：{{ credentialLabel }}</p>
           <template v-if="health.credentials">
-            <p>凭据到期：{{ formatTime(health.credentials.expires_at) }}</p>
-            <p>最近续期：{{ formatTime(health.credentials.refresh?.last_success_at) }}</p>
-            <p>后台续期：{{ health.credentials.keepalive_enabled ? '已开启' : '已关闭' }}</p>
-            <p v-if="health.credentials.refresh?.retry_at">
-              下次重试：{{ formatTime(health.credentials.refresh.retry_at) }}
-            </p>
-            <p v-if="health.credentials.refresh?.last_error" class="text-amber-800 dark:text-amber-300">
-              {{ health.credentials.refresh.last_error }}
-            </p>
+            <p>续期间隔：{{ Math.floor(Number(health.credentials.login_key_renewal_seconds || 0) / 60) || '未知' }} 分钟</p>
+            <p>续期状态：{{ health.credentials.login_key_renewal_due ? '待续期' : '正常' }}</p>
           </template>
           <p v-else class="text-amber-800 dark:text-amber-300">
             {{ health.credentialError }}

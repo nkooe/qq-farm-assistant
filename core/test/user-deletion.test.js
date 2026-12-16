@@ -24,7 +24,7 @@ test('duplicate names include case variants, remain reserved after deletion, and
   for (const username of ['duplicate', 'DUPLICATE']) assert.equal(userStore.registerUser(username, 'Fixture-Test-123').ok, false);
   assert.equal(userStore.editUser(ids.get('duplicate'), { newUsername: 'another' }).ok, false);
   const remove = createUserDeletion({ userStore, store, provider: { async removeUserData() {} }, qqLogin: { async purgeUser() {} },
-    invalidateSessions() {}, async purgeRefreshJobs() {}, async purgeYyb() {} });
+    invalidateSessions() {}, async purgeRefreshJobs() {}, async purgeProxyStoreUser() {} });
   await remove(ids.get('duplicate'));
   for (const username of ['duplicate', 'DUPLICATE']) assert.match(userStore.registerUser(username, 'Fixture-Test-123').error, /永久停用/);
   delete require.cache[require.resolve('../src/models/user-store')];
@@ -58,7 +58,7 @@ test('deletion revokes identity first, waits for tasks, clears all owned records
     purgeRefreshJobs: async () => pending,
     provider: { async removeUserData(username) { assert.equal(username, ids.get('alice')); assert.equal(userStore.getUser(username).deleting, true); await pending; stopped = true; } },
     qqLogin: { async purgeUser() { assert.equal(stopped, true); nativePurged = true; } },
-    async purgeYyb() { assert.equal(nativePurged, true); },
+    async purgeProxyStoreUser() { assert.equal(nativePurged, true); },
   });
   const deleting = remove(ids.get('alice')); assert.equal(remove(ids.get('alice')), deleting);
   assert.equal(sessions.hasToken(tokenA), false); assert.equal(sessions.hasToken(tokenB), true);
@@ -92,7 +92,7 @@ test('failed cleanup leaves the user disabled, rejects registration and retries 
   register('retry_user'); let fail = true;
   const remove = createUserDeletion({ userStore, store, invalidateSessions() {}, async purgeRefreshJobs() {},
     provider: { async removeUserData() {} }, qqLogin: { async purgeUser() {} },
-    async purgeYyb() { if (fail) throw new Error('fixture cleanup failure'); },
+    async purgeProxyStoreUser() { if (fail) throw new Error('fixture cleanup failure'); },
   });
   await assert.rejects(remove(ids.get('retry_user')), /fixture cleanup failure/);
   assert.equal(userStore.getUser(ids.get('retry_user')).deleting, true);
@@ -115,7 +115,7 @@ test('single and expired-user HTTP deletion routes await complete cleanup and pr
   const token = sessions.createAdminSession(userStore.getUser(1000));
   const remove = createUserDeletion({ userStore, store, invalidateSessions: sessions.invalidateAdminSessions,
     async purgeRefreshJobs() {}, provider: { async removeUserData() {} }, qqLogin: { async purgeUser() {} },
-    async purgeYyb(username) { await new Promise(resolve => setImmediate(resolve)); removed.push(username); },
+    async purgeProxyStoreUser(username) { await new Promise(resolve => setImmediate(resolve)); removed.push(username); },
   });
   const app = express(); app.use(express.json());
   registerAdminUserRoutes({ app, userStore: { ...userStore, getExpiredUserIds: () => [ids.get('route_expired')] }, adminLogger: logger,

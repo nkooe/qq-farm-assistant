@@ -222,7 +222,7 @@ async function loadProxyOptions() {
   proxyReady.value = false
   error.value = ''
   try {
-    const { data } = await api.get('/api/yyb/proxy-profiles', requestOptions)
+    const { data } = await api.get('/api/pcmanager/proxy-profiles', requestOptions)
     if (stopped)
       return
     if (data?.ok !== true || !Array.isArray(data.data))

@@ -127,7 +127,7 @@ export function getApiErrorMessage(error: any, fallback = '操作失败，请稍
 
   // 网关/axios 的英文原文不能直接泄漏到中文界面，尤其是“刷新全部微信 Code”。
   if (status === 502 || /(?:status code|bad gateway)\s*502/i.test(raw))
-    return '微信 Code 服务暂时不可用（502），请检查应用宝/微信 Code 服务后重试'
+    return '微信 Code 服务暂时不可用（502），请检查电脑管家/微信 Code 服务后重试'
   if (status === 504 || /(?:status code|gateway timeout)\s*504/i.test(raw))
     return '刷新微信 Code 请求超时（504），请稍后重试'
   if (code === 'ECONNABORTED' || code === 'ETIMEDOUT' || /timeout/i.test(raw))
@@ -139,7 +139,7 @@ export function getApiErrorMessage(error: any, fallback = '操作失败，请稍
   if (axiosStatus) {
     const failedStatus = Number(axiosStatus[1])
     if (failedStatus === 502)
-      return '微信 Code 服务暂时不可用（502），请检查应用宝/微信 Code 服务后重试'
+    return '微信 Code 服务暂时不可用（502），请检查电脑管家/微信 Code 服务后重试'
     if (failedStatus === 504)
       return '刷新微信 Code 请求超时（504），请稍后重试'
     return `服务器处理失败（${failedStatus}），请稍后重试`

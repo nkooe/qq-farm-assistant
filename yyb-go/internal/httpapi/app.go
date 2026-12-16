@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -34,6 +35,7 @@ type Config struct {
 	AvatarTimeout  time.Duration
 	ScanTimeout    time.Duration
 	QRSessionTTL   time.Duration
+	ProxyStoreOnly bool
 }
 
 type App struct {
@@ -88,6 +90,12 @@ func NewApp(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.ProxyStoreOnly {
+		if cleanupErr := cleanRetiredLoginData(db, res); cleanupErr != nil {
+			_ = db.Close()
+			return nil, cleanupErr
+		}
+	}
 	poolCfg := protocol.DefaultConfig()
 	poolCfg.SessionTTL = cfg.SessionTTL
 	poolCfg.ShortlinkTimeout = cfg.RequestTimeout
@@ -106,8 +114,48 @@ func NewApp(cfg Config) (*App, error) {
 		db.Close()
 		return nil, err
 	}
-	app.startKeepalive()
+	if !cfg.ProxyStoreOnly {
+		app.startKeepalive()
+	}
 	return app, nil
+}
+
+// CleanupRetiredLoginData removes retired account credentials and login assets
+// from an existing database while preserving proxy profiles. It is used when
+// the database is kept on a legacy volume mounted at its previous path.
+func CleanupRetiredLoginData(cfg Config) error {
+	if cfg.ResourceRoot == "" {
+		cfg.ResourceRoot = filepath.Join(".", "resource")
+	}
+	if cfg.DBFilename == "" {
+		cfg.DBFilename = DefaultDBFilename
+	}
+	res, err := ensureResources(cfg.ResourceRoot)
+	if err != nil {
+		return err
+	}
+	dbPath, err := prepareDBPath(res.DB, cfg.DBFilename)
+	if err != nil {
+		return err
+	}
+	db, err := store.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return cleanRetiredLoginData(db, res)
+}
+
+func cleanRetiredLoginData(db *store.DB, res resources) error {
+	if err := db.PurgeLoginAccounts(context.Background()); err != nil {
+		return fmt.Errorf("clean retired login accounts: %w", err)
+	}
+	for _, retiredPath := range []string{res.Avatars, res.QR, res.Templates, res.Static} {
+		if err := os.RemoveAll(retiredPath); err != nil {
+			return fmt.Errorf("clean retired login resource %s: %w", filepath.Base(retiredPath), err)
+		}
+	}
+	return nil
 }
 
 func (a *App) Close() error {
@@ -128,40 +176,46 @@ func (a *App) Handler() http.Handler {
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
 
-	router.Any("/", gin.WrapF(a.handleIndex))
-	router.Any("/scan", gin.WrapF(a.handleScan))
-	router.Any("/docs", func(c *gin.Context) {
-		c.Redirect(http.StatusMovedPermanently, "/docs/index.html")
-	})
-	router.Any("/docs/*path", gin.WrapF(a.handleDocs))
-	router.Any("/openapi.json", gin.WrapF(a.handleOpenAPI))
-	router.Any("/login", gin.WrapF(handleLogin))
 	router.Any("/health", func(c *gin.Context) {
 		if err := a.db.Ping(c.Request.Context()); err != nil {
 			writeError(c.Writer, http.StatusServiceUnavailable, "database unavailable")
 			return
 		}
-		writeJSON(c.Writer, http.StatusOK, gin.H{"ok": true})
+		mode := "full"
+		if a.cfg.ProxyStoreOnly {
+			mode = "proxy-store-only"
+		}
+		writeJSON(c.Writer, http.StatusOK, gin.H{"ok": true, "mode": mode})
 	})
-	router.GET("/token", func(c *gin.Context) {
-		writeJSON(c.Writer, 200, gin.H{"token": ApiToken})
-	})
-	router.StaticFS("/static", http.Dir(a.resources.Static))
-	router.Any("/qr", gin.WrapF(a.handleQRRoot))
-	router.Any("/qr/*path", gin.WrapF(a.handleQR))
-	router.Any("/accounts", gin.WrapF(a.handleAccountsRoot))
-	router.Any("/accounts/health", gin.WrapF(a.handleAccountsHealth))
-	router.Any("/accounts/avatar", gin.WrapF(a.handleAccountAvatar))
-	router.Any("/accounts/refresh", gin.WrapF(a.handleAccountRefresh))
-	router.Any("/accounts/resync", gin.WrapF(a.handleAccountResync))
-	router.Any("/accounts/proxy", gin.WrapF(a.handleAccountProxy))
+	if !a.cfg.ProxyStoreOnly {
+		router.Any("/", gin.WrapF(a.handleIndex))
+		router.Any("/scan", gin.WrapF(a.handleScan))
+		router.Any("/docs", func(c *gin.Context) {
+			c.Redirect(http.StatusMovedPermanently, "/docs/index.html")
+		})
+		router.Any("/docs/*path", gin.WrapF(a.handleDocs))
+		router.Any("/openapi.json", gin.WrapF(a.handleOpenAPI))
+		router.Any("/login", gin.WrapF(handleLogin))
+		router.GET("/token", func(c *gin.Context) {
+			writeJSON(c.Writer, http.StatusOK, gin.H{"token": ApiToken})
+		})
+		router.StaticFS("/static", http.Dir(a.resources.Static))
+		router.Any("/qr", gin.WrapF(a.handleQRRoot))
+		router.Any("/qr/*path", gin.WrapF(a.handleQR))
+		router.Any("/accounts", gin.WrapF(a.handleAccountsRoot))
+		router.Any("/accounts/health", gin.WrapF(a.handleAccountsHealth))
+		router.Any("/accounts/avatar", gin.WrapF(a.handleAccountAvatar))
+		router.Any("/accounts/refresh", gin.WrapF(a.handleAccountRefresh))
+		router.Any("/accounts/resync", gin.WrapF(a.handleAccountResync))
+		router.Any("/accounts/proxy", gin.WrapF(a.handleAccountProxy))
+		router.Any("/wxapp/getCode", gin.WrapF(a.handleGetCode))
+		router.Any("/wxapp/getPhoneNumber", gin.WrapF(a.handleGetPhoneNumber))
+		router.Any("/wxapp/operateWxData", gin.WrapF(a.handleOperateWXData))
+	}
 	router.Any("/proxy-profiles", gin.WrapF(a.handleProxyProfiles))
 	router.Any("/proxy-profiles/test", gin.WrapF(a.handleProxyProfileTest))
 	router.Any("/internal/proxy-url", gin.WrapF(a.handleInternalProxyURL))
 	router.Any("/internal/users", gin.WrapF(a.handlePurgeUser))
-	router.Any("/wxapp/getCode", gin.WrapF(a.handleGetCode))
-	router.Any("/wxapp/getPhoneNumber", gin.WrapF(a.handleGetPhoneNumber))
-	router.Any("/wxapp/operateWxData", gin.WrapF(a.handleOperateWXData))
 	router.NoRoute(func(c *gin.Context) {
 		writeError(c.Writer, http.StatusNotFound, "not found")
 	})
@@ -171,7 +225,11 @@ func (a *App) Handler() http.Handler {
 			a.userDataMu.RLock()
 			defer a.userDataMu.RUnlock()
 		}
-		if strings.HasPrefix(r.URL.Path, "/accounts") || strings.HasPrefix(r.URL.Path, "/qr") || strings.HasPrefix(r.URL.Path, "/proxy-profiles") || strings.HasPrefix(r.URL.Path, "/wxapp") || strings.HasPrefix(r.URL.Path, "/internal/") {
+		protected := strings.HasPrefix(r.URL.Path, "/proxy-profiles") || strings.HasPrefix(r.URL.Path, "/internal/")
+		if !a.cfg.ProxyStoreOnly {
+			protected = protected || strings.HasPrefix(r.URL.Path, "/accounts") || strings.HasPrefix(r.URL.Path, "/qr") || strings.HasPrefix(r.URL.Path, "/wxapp")
+		}
+		if protected {
 			role, userID := proxyCaller(r)
 			if userID == 0 || (role != "admin" && role != "user") {
 				writeError(w, http.StatusForbidden, "valid user identity is required")
@@ -258,8 +316,10 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), a.cfg.RequestTimeout+35*time.Second)
 	defer cancel()
 	var body struct {
-		ProxyMode      string `json:"proxy_mode"`
-		ProxyProfileID *int64 `json:"proxy_profile_id"`
+		ProxyMode        string `json:"proxy_mode"`
+		ProxyProfileID   *int64 `json:"proxy_profile_id"`
+		BoundOpenID      string `json:"bound_openid,omitempty"`
+		BoundOwnerUserID int64  `json:"bound_owner_user_id,omitempty"`
 	}
 	if err := decodeOptionalJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -271,7 +331,31 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	img, err := a.qr.GetQRCodeImageWithProxy(ctx, proxyMode, tcpProxy, profileID)
+	var boundGUID, boundQIMEI36 string
+	if body.BoundOpenID != "" {
+		boundOwnerID := userID
+		if role == "admin" && body.BoundOwnerUserID >= 1000 {
+			boundOwnerID = body.BoundOwnerUserID
+		} else if role == "user" && body.BoundOwnerUserID != 0 && body.BoundOwnerUserID != userID {
+			writeError(w, http.StatusForbidden, "target YYB account is unavailable")
+			return
+		}
+		if boundOwnerID != userID && a.db.CheckActiveUser(ctx, boundOwnerID) != nil {
+			writeError(w, http.StatusForbidden, "target YYB account is unavailable")
+			return
+		}
+		var lookupErr error
+		boundGUID, boundQIMEI36, lookupErr = a.boundAppstoreDevice(ctx, body.BoundOpenID, boundOwnerID)
+		if errors.Is(lookupErr, sql.ErrNoRows) {
+			writeError(w, http.StatusForbidden, "target YYB account is unavailable")
+			return
+		}
+		if lookupErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read target YYB account")
+			return
+		}
+	}
+	img, err := a.qr.GetQRCodeImageWithProxyAndDevice(ctx, proxyMode, tcpProxy, profileID, boundGUID, boundQIMEI36)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, proxyRequestError(role, tcpProxy, err))
 		return
@@ -298,6 +382,15 @@ func (a *App) handleQRRoot(w http.ResponseWriter, r *http.Request) {
 		out["image_base64"] = nil
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *App) boundAppstoreDevice(ctx context.Context, openid string, ownerUserID int64) (string, string, error) {
+	account, err := a.db.GetAccountByOpenID(ctx, strings.TrimSpace(openid), ownerUserID)
+	if err != nil {
+		return "", "", err
+	}
+	credentials := protocol.CredentialsFromMap(account.Credentials)
+	return credentials.DeviceGUID, credentials.DeviceQIMEI36, nil
 }
 
 func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {

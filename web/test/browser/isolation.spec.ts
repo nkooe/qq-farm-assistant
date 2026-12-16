@@ -11,7 +11,7 @@ async function setup(page: Page, role: 'user' | 'admin' = 'user') {
   await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ json: { ok: true, data: {} } }))
   await page.route('**/socket.io/**', route => route.abort())
   await page.route('**/api/accounts', route => route.fulfill({ json: { ok: true, data: { accounts: [] } } }))
-  await page.route('**/api/yyb/accounts', route => route.fulfill({ json: { ok: true, data: [] } }))
+  await page.route('**/api/pcmanager/accounts', route => route.fulfill({ json: { ok: true, data: [] } }))
 }
 
 test('first entry clears a previous user account before any account request and renders an empty dashboard', async ({ page }) => {
@@ -172,7 +172,7 @@ for (const token of ['', 'expired-token']) {
 
 test('shared proxy only renders its name and ordinary users edit only their own proxy', async ({ page }) => {
   await setup(page)
-  await page.route('**/api/yyb/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [
+  await page.route('**/api/pcmanager/proxy-profiles', route => route.fulfill({ json: { ok: true, data: [
     { id: 1, name: '管理员共享出口', redacted: true, host: 'SHARED-SECRET-HOST', port: 1080, username: 'SHARED-SECRET-LOGIN' },
     { id: 2, name: '我的出口', host: 'my.proxy.test', port: 8080, protocol: 'http-connect', username: 'my-login', password_configured: true },
   ] } }))
@@ -192,7 +192,7 @@ test('shared proxy only renders its name and ordinary users edit only their own 
 test('administrator can explicitly enable sharing and the saved request contains the selected setting', async ({ page }) => {
   await setup(page, 'admin')
   let saved: any
-  await page.route('**/api/yyb/proxy-profiles', async (route) => {
+  await page.route('**/api/pcmanager/proxy-profiles', async (route) => {
     if (route.request().method() === 'POST') {
       saved = route.request().postDataJSON()
       await route.fulfill({ status: 201, json: { ok: true, data: { id: 1, ...saved } } })

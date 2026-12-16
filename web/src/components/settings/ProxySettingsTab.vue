@@ -26,7 +26,7 @@ const loading = ref(false)
 const saving = ref(false)
 const testingId = ref(0)
 const profiles = ref<ProxyProfile[]>([])
-const yybAccounts = ref<any[]>([])
+const pcmanagerAccounts = computed(() => props.accounts.filter(account => account.loginType === 'pcmanager'))
 const accountSettings = ref<Record<string, { mode: 'direct' | 'static', proxyProfileId: number | null }>>({})
 const editingId = ref(0)
 const showForm = ref(false)
@@ -42,16 +42,10 @@ const form = reactive({
   ownerUserId: 1000,
 })
 
-const accountRows = computed(() => yybAccounts.value.map((yyb) => {
-  const main = props.accounts.find(account => String(account.yybOpenid || '') === String(yyb.openid || ''))
-  return {
-    ...yyb,
-    displayName: main?.name || yyb.nickname || yyb.alias || `应用宝账号 ${String(yyb.openid || '').slice(-6)}`,
-  }
-}))
+const accountRows = computed(() => pcmanagerAccounts.value.map(account => ({ ...account, displayName: account.name })))
 
-function getAccountSetting(openid: unknown) {
-  const key = String(openid || '')
+function getAccountSetting(accountId: unknown) {
+  const key = String(accountId || '')
   if (!accountSettings.value[key])
     accountSettings.value[key] = { mode: 'direct', proxyProfileId: null }
   return accountSettings.value[key]
@@ -88,20 +82,16 @@ function openEdit(profile: ProxyProfile) {
 async function loadData() {
   loading.value = true
   try {
-    const [profilesResponse, accountsResponse] = await Promise.all([
-      api.get('/api/yyb/proxy-profiles'),
-      api.post('/api/yyb/accounts', {}),
-    ])
-    if (!profilesResponse.data.ok || !Array.isArray(profilesResponse.data.data) || !accountsResponse.data.ok || !Array.isArray(accountsResponse.data.data))
+    const profilesResponse = await api.get('/api/pcmanager/proxy-profiles')
+    if (!profilesResponse.data.ok || !Array.isArray(profilesResponse.data.data))
       throw new Error('代理设置响应格式无效')
     profiles.value = profilesResponse.data.data
-    yybAccounts.value = accountsResponse.data.data
-    const entries = await Promise.all(yybAccounts.value.map(async (account) => {
-      const response = await api.get('/api/yyb/account-proxy', { params: { ref: account.openid } })
+    const entries = await Promise.all(pcmanagerAccounts.value.map(async (account) => {
+      const response = await api.get('/api/pcmanager/account-proxy', { params: { accountId: account.id } })
       const data = response.data?.data
       if (!response.data.ok || !data || !['static', 'direct'].includes(data.mode))
         throw new Error('账号代理设置响应格式无效')
-      return [String(account.openid), {
+      return [String(account.id), {
         mode: data.mode === 'static' ? 'static' : 'direct',
         proxyProfileId: Number(data.proxy_profile_id) || null,
       }] as const
@@ -134,9 +124,9 @@ async function saveProfile() {
       shared_with_users: userStore.isAdmin && form.ownerUserId === 1000 && form.sharedWithUsers,
     }
     if (editingId.value)
-      await api.put('/api/yyb/proxy-profiles', payload)
+      await api.put('/api/pcmanager/proxy-profiles', payload)
     else
-      await api.post('/api/yyb/proxy-profiles', payload)
+      await api.post('/api/pcmanager/proxy-profiles', payload)
     showForm.value = false
     resetForm()
     await loadData()
@@ -154,7 +144,7 @@ async function deleteProfile(profile: ProxyProfile) {
   if (!window.confirm(`确定删除代理配置“${profile.name}”吗？`))
     return
   try {
-    await api.delete(`/api/yyb/proxy-profiles/${profile.id}`)
+    await api.delete(`/api/pcmanager/proxy-profiles/${profile.id}`)
     await loadData()
     emit('notify', '代理配置已删除')
   }
@@ -166,7 +156,7 @@ async function deleteProfile(profile: ProxyProfile) {
 async function testProfile(profile: ProxyProfile) {
   testingId.value = profile.id
   try {
-    const response = await api.post(`/api/yyb/proxy-profiles/${profile.id}/test`, {}, { timeout: 15000 })
+    const response = await api.post(`/api/pcmanager/proxy-profiles/${profile.id}/test`, {}, { timeout: 15000 })
     emit('notify', `代理隧道可用，延迟 ${response.data?.data?.latency_ms ?? '-'} ms`)
   }
   catch (error: any) {
@@ -178,16 +168,16 @@ async function testProfile(profile: ProxyProfile) {
 }
 
 async function saveAccountProxy(account: any) {
-  const key = String(account.openid)
+  const key = String(account.id)
   const setting = accountSettings.value[key] || { mode: 'direct', proxyProfileId: null }
   if (setting.mode === 'static' && !setting.proxyProfileId) {
     emit('notify', '静态代理模式必须选择一项代理配置', 'danger')
     return
   }
   try {
-    await api.put('/api/yyb/account-proxy', {
-      ref: account.openid,
-      mode: setting.mode,
+    await api.put('/api/pcmanager/account-proxy', {
+      accountId: account.id,
+      proxyMode: setting.mode,
       proxyProfileId: setting.mode === 'static' ? setting.proxyProfileId : null,
     })
     emit('notify', `${account.displayName} 的代理设置已保存`)
@@ -268,9 +258,9 @@ onMounted(loadData)
         <h3 class="text-lg text-gray-900 font-bold dark:text-gray-100">账号出口</h3>
         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">每个账号独立配置，代理异常即停止。</p>
       </div>
-      <div v-if="!loading && accountRows.length === 0" class="border border-dashed border-gray-300 rounded-xl py-8 text-center text-sm text-gray-500 dark:border-gray-700">暂无应用宝账号，请先扫码添加</div>
+      <div v-if="!loading && accountRows.length === 0" class="border border-dashed border-gray-300 rounded-xl py-8 text-center text-sm text-gray-500 dark:border-gray-700">暂无电脑管家账号</div>
       <div v-else class="space-y-3">
-        <article v-for="account in accountRows" :key="account.openid" class="grid items-end gap-3 border border-gray-200 rounded-xl p-4 md:grid-cols-[minmax(180px,1fr)_160px_minmax(220px,1fr)_auto] dark:border-gray-700">
+        <article v-for="account in accountRows" :key="account.id" class="grid items-end gap-3 border border-gray-200 rounded-xl p-4 md:grid-cols-[minmax(180px,1fr)_160px_minmax(220px,1fr)_auto] dark:border-gray-700">
           <div class="min-w-0 self-center">
             <div class="truncate font-semibold">{{ account.displayName }}</div>
             <div class="truncate text-xs text-gray-500">{{ account.openid }}</div>

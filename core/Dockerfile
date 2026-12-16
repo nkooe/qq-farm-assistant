@@ -21,12 +21,12 @@ COPY UPDATE_README.md /app/UPDATE_README.md
 
 RUN pnpm build:web
 
-# ===== 应用宝 Go 服务（yyb-go）编译阶段 =====
-FROM golang:1.23-alpine AS yyb-builder
+# ===== 账号代理配置服务编译阶段 =====
+FROM golang:1.23-alpine AS proxy-store-builder
 
 WORKDIR /src
 
-# yyb-go 源码已预置到构建上下文根目录的 yyb-go/（服务器无法直连 github.com，故不走 git clone）。
+# 代理配置服务源码已预置到构建上下文根目录的 yyb-go/（构建不依赖运行时下载源码）。
 # 保留 ARG 声明以避免 docker-compose 传入 GITHUB_TOKEN 时构建报 "build-arg not defined"。
 ARG GITHUB_TOKEN=
 COPY yyb-go /src
@@ -34,10 +34,10 @@ COPY yyb-go /src
 # 纯 Go 实现（modernc sqlite，无需 CGO），静态编译；使用国内 goproxy 加速依赖拉取
 ENV GOPROXY=https://goproxy.cn,direct
 WORKDIR /src/cmd/yyb-go
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/yyb-go .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/proxy-store .
 
-# 复制运行时需要的 resource 目录（avatars/qr/templates）
-RUN mkdir -p /out/resource && cp -r /src/resource/. /out/resource/
+# Only empty runtime directories are needed for the proxy profile store.
+RUN mkdir -p /out/resource
 
 # ===== 运行阶段 =====
 FROM node:24-bookworm-slim AS runner
@@ -74,25 +74,25 @@ COPY --from=builder /app /app
 RUN sh /app/core/qq-login/install-linux.sh && \
     rm -rf /var/lib/apt/lists/*
 
-# 应用宝 Go 服务：二进制 + 运行时资源
-COPY --from=yyb-builder /out/yyb-go /usr/local/bin/yyb-go
-COPY --from=yyb-builder /out/resource /usr/local/share/yyb-go/resource
+# 代理配置服务：二进制 + 加密数据库资源
+COPY --from=proxy-store-builder /out/proxy-store /usr/local/bin/proxy-store
+COPY --from=proxy-store-builder /out/resource /usr/local/share/proxy-store/resource
 
-RUN mkdir -p /usr/local/share/yyb-go/resource/db /app/core/data/logs && \
-    chmod -R 755 /usr/local/share/yyb-go /app/core/data
+RUN mkdir -p /usr/local/share/proxy-store/resource/db /app/core/data/logs && \
+    chmod -R 755 /usr/local/share/proxy-store /app/core/data
 
 # 单镜像启动脚本（tini 托管）
 COPY --from=builder /app/core/docker/start.sh /usr/local/bin/start.sh
 RUN chmod +x /usr/local/bin/start.sh
 
 VOLUME ["/app/core/data"]
-VOLUME ["/usr/local/share/yyb-go/resource/db"]
+VOLUME ["/usr/local/share/proxy-store/resource/db"]
 
 EXPOSE 3007
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD node /app/core/docker/healthcheck.js
 
-# tini 作为 PID1 正确转发信号；start.sh 先起 yyb-go（容器内 8450），再起 node（对外 3007）
+# tini 作为 PID1 正确转发信号；start.sh 先起代理配置服务，再起 Node 面板
 ENTRYPOINT ["tini", "-s", "--"]
 CMD ["/usr/local/bin/start.sh"]

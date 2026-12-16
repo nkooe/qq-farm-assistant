@@ -25,7 +25,7 @@ function createDataProvider(deps) {
         startWorker,
         stopWorker,
         restartWorker,
-        refreshYybCodeIfNeeded,
+        refreshPcManagerCodeIfNeeded,
         scheduleAutoCodeRefresh,
         refreshAccountCode
     } = deps;
@@ -319,36 +319,36 @@ function createDataProvider(deps) {
             if (!account) throw new Error('账号不存在');
             assertAccountAccess(account);
             if (manualRefreshes.has(id)) return manualRefreshes.get(id);
-            if (account.loginType === 'yyb' && account.yybOpenid) {
-                if (typeof refreshYybCodeIfNeeded !== 'function') {
-                    throw new TypeError('应用宝刷新服务不可用');
+            if (account.loginType === 'pcmanager' && account.pcmanagerRef) {
+                if (typeof refreshPcManagerCodeIfNeeded !== 'function') {
+                    throw new TypeError('电脑管家刷新服务不可用');
                 }
                 const controller = new AbortController();
                 refreshControllers.set(id, controller);
                 const identity = loginIdentity(account);
                 const originalCode = account.code;
                 const task = Promise.resolve().then(async () => {
-                    const result = await refreshYybCodeIfNeeded({ ...account }, { signal: controller.signal });
+                    const result = await refreshPcManagerCodeIfNeeded({ ...account }, { signal: controller.signal });
                     const current = findAccount(id);
-                    if (controller.signal.aborted || !current) return { ok: false, source: 'yyb', error: '账号已停止或删除，本次结果已丢弃' };
+                    if (controller.signal.aborted || !current) return { ok: false, source: 'pcmanager', error: '账号已停止或删除，本次结果已丢弃' };
                     assertAccountAccess(current);
                     if (loginIdentity(current) !== identity) {
                         // A concurrent startup may already have committed this same shared result.
-                        if (result?.ok && current.code === result.code && loginIdentity({ ...current, code: originalCode }) === identity) return { ok: true, source: 'yyb' };
-                        return { ok: false, source: 'yyb', error: '账号登录信息已变化，本次结果已丢弃' };
+                        if (result?.ok && current.code === result.code && loginIdentity({ ...current, code: originalCode }) === identity) return { ok: true, source: 'pcmanager' };
+                        return { ok: false, source: 'pcmanager', error: '账号登录信息已变化，本次结果已丢弃' };
                     }
                     if (!result || result.ok !== true || !result.code) {
                         return {
                             ok: false,
-                            source: 'yyb',
-                            error: result && result.error ? result.error : '应用宝 Code 刷新失败',
+                            source: 'pcmanager',
+                            error: result && result.error ? result.error : '电脑管家 Code 刷新失败',
                         };
                     }
                     store.addOrUpdateAccount({ id, code: result.code });
                     if (workers[id] || getWorkerRuntime?.(id)?.state === 'starting') {
-                        await restartWorker({ ...current, code: result.code }, { skipYybRefresh: true });
+                        await restartWorker({ ...current, code: result.code }, { skipPcManagerRefresh: true });
                     }
-                    return { ok: true, source: 'yyb' };
+                    return { ok: true, source: 'pcmanager' };
                 }).finally(() => {
                     if (manualRefreshes.get(id) === task) manualRefreshes.delete(id);
                     if (refreshControllers.get(id) === controller) refreshControllers.delete(id);

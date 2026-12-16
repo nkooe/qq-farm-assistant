@@ -39,9 +39,9 @@ function createReloginReminderService(deps) {
     if (!smtpHost || !smtpUser || !smtpPass || !recipientEmail) {
       log('系统',
         `下线提醒SMTP配置不完整: ` +
-        `host=${  smtpHost ? '已设置' : '未设置'
-        }, user=${  smtpUser ? '已设置' : '未设置'
-        }, pass=${  smtpPass ? '已设置' : '未设置'
+        `host=${  smtpHost ? '已设置' : '未设置' 
+        }, user=${  smtpUser ? '已设置' : '未设置' 
+        }, pass=${  smtpPass ? '已设置' : '未设置' 
         }, recipient=${  recipientEmail ? '已设置' : '未设置'}`, { accountId: String(accountId) });
       return { ok: false, status: 'unconfigured' };
     }

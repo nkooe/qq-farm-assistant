@@ -1,7 +1,7 @@
 const { getAccessPolicy, getUserAccessRejection } = require('../models/access-policy');
 
 // The HTTP gate protects new requests; this monitor also revokes already running work.
-function createUserAccessMonitor({ userStore, provider, qqLogin, yybRoutes, cancelUserJobs, cleanupSessions, logger }) {
+function createUserAccessMonitor({ userStore, provider, qqLogin, pcManagerRoutes, cancelUserJobs, cleanupSessions, logger }) {
   const blocked = new Set();
   const pending = new Map();
   let timer;
@@ -27,7 +27,7 @@ function createUserAccessMonitor({ userStore, provider, qqLogin, yybRoutes, canc
         const ids = accounts.filter(account => account.userId === userId).map(account => String(account.id));
         work = Promise.allSettled([
           issue(() => provider.suspendUser(userId)), issue(() => qqLogin.suspendUser(userId)), issue(() => cancelUserJobs(userId, ids)),
-          issue(() => yybRoutes.suspendUserState(userId)),
+          issue(() => pcManagerRoutes.suspendUserState(userId)),
         ]).then(results => {
           const failures = results.filter(result => result.status === 'rejected');
           if (failures.length) throw new Error('部分后台任务停止失败，将继续重试');
@@ -35,7 +35,7 @@ function createUserAccessMonitor({ userStore, provider, qqLogin, yybRoutes, canc
         });
       } else {
         blocked.delete(userId);
-        work = issue(() => { qqLogin.resumeUser(userId); yybRoutes.resumeUserState(userId); return provider.resumeUser(userId); });
+        work = issue(() => { qqLogin.resumeUser(userId); pcManagerRoutes.resumeUserState(userId); return provider.resumeUser(userId); });
       }
       const operation = Promise.resolve(work).catch(error => {
         // Retrying a failed transition must not clear the authoritative access check.

@@ -105,7 +105,7 @@ async function sendReportArkClick(uid, openId, shareKey) {
  */
 async function processInviteCodes() {
   // 【2026-08-05】ReportArkClick = 发送好友申请（UserService 通用协议），
-  // 与平台无关，yyb/qq 账号同样可发。去掉原"仅微信"限制。
+  // Invitation handling is independent from the account login provider.
   // if (CONFIG.platform !== 'wx') {
   //   log('邀请', '当前为 QQ 环境，跳过邀请码处理（仅微信支持）');
   //   return;

@@ -28,7 +28,7 @@ test('the complete admin server starts with new storage and enforces multi-user 
   `;
   const child = spawn(process.execPath, ['-e', source], {
     cwd: path.join(__dirname, '..'), windowsHide: true,
-    env: { ...process.env, ADMIN_PORT: String(port), QQ_LOGIN_ENABLED: '0', YYB_API_URL: 'http://127.0.0.1:1', YYB_API_KEY: 'fixture-service-key' },
+    env: { ...process.env, ADMIN_PORT: String(port), QQ_LOGIN_ENABLED: '0', PCMANAGER_API_URL: 'http://127.0.0.1:1', PCMANAGER_API_TOKEN: 'fixture-service-key' },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   let output = '';

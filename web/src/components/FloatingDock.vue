@@ -141,7 +141,7 @@ async function handleAccountSaved() {
   accountToEdit.value = null
 }
 
-// 应用宝账号保存或启动后刷新列表，保持弹窗显示连接状态
+// 电脑管家账号保存或启动后刷新列表，保持弹窗显示连接状态
 async function handleAccountRefreshed(accountId?: string) {
   await accountStore.fetchAccounts()
   if (accountId)

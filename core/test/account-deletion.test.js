@@ -27,6 +27,7 @@ test('HTTP deletion waits for the authoritative deletion transaction and propaga
   const response = () => ({ statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
   const res = response(); const pending = route(request, res);
   assert.equal(res.body, undefined, 'success must wait for the worker exit and credential cleanup');
+  await new Promise(resolve => setImmediate(resolve));
   finish(); await pending; assert.equal(res.body.ok, true);
   fail = true; const failed = response(); await route(request, failed);
   assert.equal(failed.statusCode, 500); assert.equal(failed.body.ok, false);

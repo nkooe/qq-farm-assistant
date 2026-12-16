@@ -132,16 +132,16 @@ test('failed account/global saves preserve memory, disk, revision, and worker br
     `);
 });
 
-test('accounts cache returns isolated snapshots and updates only after a successful save', t => {
+test('account cache keeps isolated PCManager references and updates only after a successful save', t => {
     const { dir } = fixture(t);
     run(dir, `
         const assert = require('node:assert/strict'); const fs = require('node:fs');
         const store = require('./src/models/store');
-        const result = store.addOrUpdateAccount({ userId: 1000, name: 'original', loginType: 'yyb', provider: 'thirdparty', thirdparty: { apiBase: 'https://fixture.invalid', apiToken: 'secret', openid: 'fixture' } });
+        const result = store.addOrUpdateAccount({ userId: 1000, name: 'original', platform: 'wx', loginType: 'pcmanager', pcmanagerRef: 'fixture-ref' });
         result.accounts[0].name = 'mutated';
-        const snapshot = store.getAccounts(); snapshot.accounts[0].thirdparty.apiToken = 'mutated';
+        const snapshot = store.getAccounts(); snapshot.accounts[0].pcmanagerRef = 'mutated';
         assert.equal(store.getAccounts().accounts[0].name, 'original');
-        assert.equal(store.getAccounts().accounts[0].thirdparty.apiToken, 'secret');
+        assert.equal(store.getAccounts().accounts[0].pcmanagerRef, 'fixture-ref');
         const oldRead = fs.readFileSync; let reads = 0;
         fs.readFileSync = (...args) => { reads++; return oldRead(...args); };
         try { store.getAccounts(); store.getAccountsByUser(1001); assert.equal(reads, 0); }
@@ -154,6 +154,44 @@ test('accounts cache returns isolated snapshots and updates only after a success
         fs.writeFileSync(process.env.FARM_DATA_DIR + '/accounts.json', JSON.stringify({ schemaVersion: 3, nextId: 3, accounts: [{ id: '2', userId: 1000, autoStart: false, name: 'external' }] }));
         assert.equal(store.getAccounts().accounts[0].name, 'original');
         assert.equal(store.loadAccounts().accounts[0].name, 'external');
+    `);
+});
+
+test('PCManager accounts reject the QQ platform before saving and on reopening', t => {
+    const { dir } = fixture(t);
+    run(dir, `
+        const assert = require('node:assert/strict');
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const store = require('./src/models/store');
+        const file = path.join(process.env.FARM_DATA_DIR, 'accounts.json');
+        store.addOrUpdateAccount({ userId: 1000, platform: 'wx', loginType: 'pcmanager', pcmanagerRef: 'fixture' });
+        const before = fs.readFileSync(file, 'utf8');
+        assert.throws(() => store.addOrUpdateAccount({ userId: 1000, platform: 'qq', loginType: 'pcmanager' }), /仅支持微信平台/);
+        assert.throws(() => store.addOrUpdateAccount({ id: '1', platform: 'qq' }), /仅支持微信平台/);
+        assert.equal(fs.readFileSync(file, 'utf8'), before);
+        const invalid = JSON.parse(before); invalid.accounts[0].platform = 'qq';
+        fs.writeFileSync(file, JSON.stringify(invalid));
+        assert.throws(() => store.loadAccounts(), { code: 'STORAGE_READ_FAILED' });
+    `);
+});
+
+test('legacy YYB accounts and their local account data are removed', t => {
+    const { dir } = fixture(t);
+    run(dir, `
+        const assert = require('node:assert/strict'); const fs = require('node:fs');
+        const store = require('./src/models/store'); const file = process.env.FARM_DATA_DIR + '/accounts.json';
+        fs.mkdirSync(process.env.FARM_DATA_DIR + '/account-configs', { recursive: true });
+        fs.writeFileSync(process.env.FARM_DATA_DIR + '/account-configs/1.json', 'legacy-config');
+        fs.writeFileSync(file, JSON.stringify({ schemaVersion: 3, nextId: 2, accounts: [{
+            id: '1', userId: 1000, autoStart: true, name: 'legacy', platform: 'qq', loginType: 'yyb',
+            provider: 'thirdparty', yybOpenid: 'old-id', code: 'old-code', thirdparty: { apiToken: 'old-token' },
+        }] }));
+        const result = store.loadAccounts();
+        assert.deepEqual(result.accounts, []);
+        assert.equal(result.nextId, 2);
+        assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /old-id|old-code|old-token/);
+        assert.equal(fs.existsSync(process.env.FARM_DATA_DIR + '/account-configs/1.json'), false);
     `);
 });
 

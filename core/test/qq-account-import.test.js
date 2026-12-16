@@ -228,11 +228,11 @@ test('bound legacy update rejects a scan matching another record instead of upda
   assert.equal(h.calls.filter(c => c[0] === 'save').length, 0);
 });
 
-test('bound update rejects inaccessible, non-QQ, YYB, and unverifiable targets', async () => {
+test('bound update rejects inaccessible, non-QQ, PCManager, and unverifiable targets', async () => {
   for (const account of [
     { userId: 1002, platform: 'qq', uin: '12345678' },
     { userId: 1001, platform: 'wx', uin: '12345678' },
-    { userId: 1001, platform: 'qq', yybOpenid: 'yyb-id', uin: '12345678' },
+    { userId: 1001, platform: 'qq', pcmanagerRef: 'pcmanager-id', uin: '12345678' },
     { userId: 1001, platform: 'qq' },
   ]) {
     const h = harness({ accounts: [{ id: '4', code: 'old', ...account }] });
